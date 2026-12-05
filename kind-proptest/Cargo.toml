@@ -1,0 +1,13 @@
+[package]
+name = "kind-proptest"
+description = "Property-based testing for Rust, ported from cppproptest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["testing", "property-based-testing", "quickcheck", "shrinking"]
+categories = ["development-tools::testing"]
+
+[dependencies]
+# kind-proptest-macros will be added once it has content
