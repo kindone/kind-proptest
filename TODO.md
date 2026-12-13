@@ -13,7 +13,8 @@
 - Tuples of 2-6 generators (`tuple`), `btree_set_of`/`hash_set_of`,
   `btree_map_of`/`hash_map_of` (distinct elements/keys, exact cardinality)
 - `one_of_weighted` with `weighted`/`rest` (cppproptest weight semantics)
-- Combinators: `map`, `filter`, `flat_map`, `one_of`, `element_of`, `just`, `zip`
+- Combinators: `map`, `filter`, `flat_map`, `one_of`, `one_of_weighted`,
+  `element_of`, `just`, `zip`, `tuple`, `chain`/`derive` (two-axis shrinking)
 - Property runner: panics/`false`/`Err` as failures, greedy shrinking, seed
   reproduction (`KIND_PROPTEST_SEED`)
 
@@ -33,7 +34,7 @@
 - Report when shrinking stopped at `max_shrink_steps`
 - Upstream: cppproptest attaches element-wise shrinking with `andThen`, so list
   values are not shrunk while members can still be removed
-- `chain`/`dependency`/`aggregate`/`accumulate`/`lazy`/`construct`
+- `aggregate`/`accumulate`/`lazy`/`construct`
 - Weighted `element_of`
 - Distinct-generation budget differs from cppproptest (1024 attempts total there;
   here `max(1024, 16 * target)`) so dense sets can be filled

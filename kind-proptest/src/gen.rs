@@ -1,7 +1,7 @@
 //! The `Gen` trait and its combinators.
 
 use crate::random::Random;
-use crate::shrinkable::{lazy, Shrinkable};
+use crate::shrinkable::{lazy, ShrinkIter, Shrinkable};
 use std::rc::Rc;
 
 /// A generator of shrinkable values.
@@ -205,6 +205,94 @@ pub fn tuple<T: TupleGen>(gens: T) -> BoxGen<T::Value> {
     gens.into_gen()
 }
 
+/// A `(T, U)` shrinkable in which `U` depends on `T`. Shrinks `T` first
+/// (regenerating `U` for each smaller `T`), then `U` with `T` held fixed.
+/// Mirrors cppproptest's `derive`/`chain` two-axis shrinking.
+fn dependent<T, U>(t_shr: Shrinkable<T>, make_u: Rc<dyn Fn(&T) -> Shrinkable<U>>) -> Shrinkable<(T, U)>
+where
+    T: Clone + 'static,
+    U: Clone + 'static,
+{
+    let u_shr = make_u(t_shr.value());
+    both_axes(t_shr, u_shr, make_u)
+}
+
+/// T-axis (regenerating U) followed by U-axis (T fixed).
+fn both_axes<T, U>(
+    t_shr: Shrinkable<T>,
+    u_shr: Shrinkable<U>,
+    make_u: Rc<dyn Fn(&T) -> Shrinkable<U>>,
+) -> Shrinkable<(T, U)>
+where
+    T: Clone + 'static,
+    U: Clone + 'static,
+{
+    let value = (t_shr.value().clone(), u_shr.value().clone());
+    Shrinkable::with_shrinks(value, move || {
+        let make_u2 = make_u.clone();
+        let t_children = t_shr.shrinks().map(move |t2| dependent(t2, make_u2.clone()));
+        let t_val = t_shr.value().clone();
+        let u_children = u_axis(t_val, u_shr.clone());
+        Box::new(t_children.chain(u_children))
+    })
+}
+
+/// U-axis only: `T` stays fixed while `U` shrinks.
+fn u_axis<T, U>(t_val: T, u_shr: Shrinkable<U>) -> ShrinkIter<(T, U)>
+where
+    T: Clone + 'static,
+    U: Clone + 'static,
+{
+    Box::new(u_shr.shrinks().map(move |u2| {
+        let t_val = t_val.clone();
+        let inner = u2.clone();
+        Shrinkable::with_shrinks((t_val.clone(), u2.value().clone()), move || {
+            u_axis(t_val.clone(), inner.clone())
+        })
+    }))
+}
+
+/// Generates `(T, U)` where `U`'s generator depends on the generated `T`.
+/// Shrinks both components (see [`dependent`]); the dependent generator is
+/// re-run from a fixed seed so shrinking stays reproducible.
+///
+/// ```
+/// use kind_proptest::prelude::*;
+/// // a length, then a vector of exactly that length
+/// for_all(chain(int_range(0usize, 5), |n| vec_of(int_range(0u8, 9), *n, *n)), |(n, v)| {
+///     v.len() == *n
+/// });
+/// ```
+pub fn chain<G1, G2>(gen1: G1, gen2gen: impl Fn(&G1::Value) -> G2 + 'static) -> BoxGen<(G1::Value, G2::Value)>
+where
+    G1: Gen + 'static,
+    G1::Value: Clone,
+    G2: Gen + 'static,
+    G2::Value: Clone,
+{
+    let gen2gen = Rc::new(gen2gen);
+    BoxGen::from_fn(move |rng| {
+        let first = gen1.generate(rng);
+        let seed = rng.next_u64();
+        let gen2gen = gen2gen.clone();
+        let make_u: Rc<dyn Fn(&G1::Value) -> Shrinkable<G2::Value>> =
+            Rc::new(move |t| gen2gen(t).generate(&mut Random::new(seed)));
+        dependent(first, make_u)
+    })
+}
+
+/// Like [`chain`] but yields only the dependent value `U`, still shrinking
+/// along both the `T` and `U` axes. Matches cppproptest's `derive`.
+pub fn derive<G1, G2>(gen1: G1, gen2gen: impl Fn(&G1::Value) -> G2 + 'static) -> BoxGen<G2::Value>
+where
+    G1: Gen + 'static,
+    G1::Value: Clone,
+    G2: Gen + 'static,
+    G2::Value: Clone,
+{
+    chain(gen1, gen2gen).map(|(_, u)| u.clone())
+}
+
 /// A generator with an optional selection weight, for [`one_of_weighted`].
 pub struct Weighted<T: 'static> {
     gen: BoxGen<T>,
@@ -268,6 +356,8 @@ pub fn one_of_weighted<T: 'static>(items: Vec<Weighted<T>>) -> BoxGen<T> {
 mod tests {
     use super::*;
     use crate::generator::integral::int_range;
+    use crate::generator::vector::vec_of;
+    use crate::property::Property;
 
     #[test]
     fn map_filter_just() {
@@ -314,6 +404,43 @@ mod tests {
                 assert_eq!(*s.shrinks().next().unwrap().value(), 'a');
             }
         }
+    }
+
+    #[test]
+    fn chain_shrinks_both_axes_to_minimum() {
+        // U must be < T: forces T down and U down together
+        let g = chain(int_range(1i32, 50), |n| int_range(0i32, *n));
+        let failure = Property::new()
+            .seed(71)
+            .check(g, |(_t, u)| *u < 5)
+            .unwrap_err();
+        // The U-axis (T held fixed) always drives u down to exactly 5.
+        // T cannot shrink freely because a smaller T regenerates a different
+        // U that may stop failing, so only assert the invariant u <= t.
+        assert_eq!(failure.shrunk.1, 5);
+        assert!(failure.shrunk.0 >= failure.shrunk.1, "{:?}", failure.shrunk);
+    }
+
+    #[test]
+    fn derive_yields_dependent_and_shrinks_it() {
+        let g = derive(int_range(1usize, 8), |n| vec_of(int_range(0u8, 9), *n, *n));
+        let failure = Property::new()
+            .seed(72)
+            .check(g, |v| v.iter().all(|x| *x < 3))
+            .unwrap_err();
+        // the smallest failing vector is a single element equal to 3
+        assert_eq!(*failure.shrunk, vec![3]);
+    }
+
+    #[test]
+    fn chain_is_reproducible() {
+        let run = || {
+            Property::new()
+                .seed(73)
+                .check(chain(int_range(1i32, 40), |n| int_range(0i32, *n)), |(t, u)| t + u < 30)
+                .unwrap_err()
+        };
+        assert_eq!(run().shrunk, run().shrunk);
     }
 
     #[test]
