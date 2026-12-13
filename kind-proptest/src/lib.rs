@@ -4,6 +4,13 @@
 //! use kind_proptest::prelude::*;
 //!
 //! for_all(int_range(0i32, 1000), |x| x + 1 > *x);
+//!
+//! // the README example
+//! for_all(zip(ascii_string(0, 20), vec_of(integral::<i32>(), 0, 10)), |(s, v)| {
+//!     s.len() <= 20 && v.len() <= 10
+//! });
+//! for_all(floating::<f64>(), |x| x.is_finite());
+//! let _special = floating_with::<f64>(0.1, 0.05, 0.05);
 //! ```
 
 pub mod gen;
@@ -14,10 +21,20 @@ pub mod shrinkable;
 pub mod shrinker;
 
 pub mod prelude {
-    pub use crate::gen::{element_of, just, one_of, zip, BoxGen, Gen};
+    pub use crate::gen::{
+        element_of, just, one_of, one_of_weighted, rest, tuple, weighted, zip, BoxGen, Gen,
+        TupleGen, Weighted,
+    };
     pub use crate::generator::boolean::{bool_with, boolean};
+    pub use crate::generator::floating::{floating, floating_with};
     pub use crate::generator::integral::{int_range, integral};
+    pub use crate::generator::collection::{
+        btree_map_of, btree_set_of, hash_map_of, hash_set_of,
+    };
     pub use crate::generator::option::{option_of, option_of_with};
+    pub use crate::generator::string::{
+        ascii_char, ascii_string, char_range, string_of, unicode_char, unicode_string,
+    };
     pub use crate::generator::vector::vec_of;
     pub use crate::property::{for_all, Property, PropertyFailure, PropertyResult};
     pub use crate::random::Random;

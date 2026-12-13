@@ -6,7 +6,20 @@
 
 Import it as `kind_proptest`.
 
-Status: early. Core, integer/bool/vec/option generators, combinators and the property runner work; see `TODO.md`.
+Status: early. See `TODO.md`.
+
+```rust
+use kind_proptest::prelude::*;
+
+// strings, vectors and integers shrink to small counterexamples
+for_all(zip(ascii_string(0, 20), vec_of(integral::<i32>(), 0, 10)), |(s, v)| {
+    s.len() <= 20 && v.len() <= 10
+});
+
+// floats are finite unless you ask for NaN / +inf / -inf
+for_all(floating::<f64>(), |x| x.is_finite());
+let _special = floating_with::<f64>(0.1, 0.05, 0.05);
+```
 
 ## License
 

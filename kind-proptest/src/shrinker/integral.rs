@@ -3,6 +3,7 @@
 
 use crate::shrinkable::{empty, lazy, ShrinkIter, Shrinkable};
 use std::fmt::Debug;
+use std::rc::Rc;
 
 /// Primitive integers usable with the integral generators/shrinkers.
 pub trait Integral: Copy + Debug + 'static {
@@ -52,6 +53,12 @@ fn gen_stream(min: i128, max: i128, toward_min: bool) -> ShrinkIter<i128> {
 /// Shrinks `value` towards `target`: first `target` itself, then a binary
 /// search between the two.
 pub fn shrink_towards(value: i128, target: i128) -> Shrinkable<i128> {
+    search_tree(value, target).regrowable(Rc::new(move |v| shrink_towards(*v, target)))
+}
+
+/// The bare search tree, for shrinkers that only use it to pick positions and
+/// must not inherit its [`Shrinkable::refresh`].
+pub(crate) fn search_tree(value: i128, target: i128) -> Shrinkable<i128> {
     Shrinkable::with_shrinks(value, move || {
         if value == target {
             empty()

@@ -8,10 +8,13 @@ use std::rc::Rc;
 pub type ShrinkIter<T> = Box<dyn Iterator<Item = Shrinkable<T>>>;
 
 type ShrinksFn<T> = Rc<dyn Fn() -> ShrinkIter<T>>;
+type RegrowFn<T> = Rc<dyn Fn() -> Shrinkable<T>>;
 
 pub struct Shrinkable<T: 'static> {
     value: Rc<T>,
     shrinks: ShrinksFn<T>,
+    /// Builds a fresh tree for `value`; see [`Shrinkable::refresh`].
+    regrow: Option<RegrowFn<T>>,
 }
 
 impl<T: 'static> Clone for Shrinkable<T> {
@@ -19,6 +22,7 @@ impl<T: 'static> Clone for Shrinkable<T> {
         Shrinkable {
             value: self.value.clone(),
             shrinks: self.shrinks.clone(),
+            regrow: self.regrow.clone(),
         }
     }
 }
@@ -40,6 +44,7 @@ impl<T: 'static> Shrinkable<T> {
         Shrinkable {
             value: Rc::new(value),
             shrinks: Rc::new(empty),
+            regrow: None,
         }
     }
 
@@ -47,6 +52,7 @@ impl<T: 'static> Shrinkable<T> {
         Shrinkable {
             value: Rc::new(value),
             shrinks: Rc::new(shrinks),
+            regrow: None,
         }
     }
 
@@ -62,11 +68,45 @@ impl<T: 'static> Shrinkable<T> {
         (self.shrinks)()
     }
 
+    /// The same value with a fresh shrink tree, if the node knows how to build
+    /// one (otherwise a clone).
+    ///
+    /// A node deep in a tree only offers candidates that were not already
+    /// rejected on the way there. Those rejections stop being valid when
+    /// something *else* in a tuple or list changes, so containers refresh a
+    /// component before shrinking it.
+    pub fn refresh(&self) -> Self {
+        match &self.regrow {
+            Some(grow) => grow(),
+            None => self.clone(),
+        }
+    }
+
+    /// Makes `grow(value)` the fresh tree of this node and, lazily, of every
+    /// descendant that does not already have its own.
+    pub(crate) fn regrowable(self, grow: Rc<dyn Fn(&T) -> Shrinkable<T>>) -> Self {
+        if self.regrow.is_some() {
+            return self;
+        }
+        let shrinks = self.shrinks.clone();
+        let value = self.value.clone();
+        let g = grow.clone();
+        Shrinkable {
+            value: self.value,
+            shrinks: Rc::new(move || {
+                let g = g.clone();
+                Box::new(shrinks().map(move |c| c.regrowable(g.clone())))
+            }),
+            regrow: Some(Rc::new(move || grow(&value))),
+        }
+    }
+
     /// Same value, different shrinks.
     pub fn with(&self, shrinks: impl Fn() -> ShrinkIter<T> + 'static) -> Self {
         Shrinkable {
             value: self.value.clone(),
             shrinks: Rc::new(shrinks),
+            regrow: None,
         }
     }
 
@@ -77,8 +117,13 @@ impl<T: 'static> Shrinkable<T> {
     fn map_rc<U: 'static>(&self, f: Rc<dyn Fn(&T) -> U>) -> Shrinkable<U> {
         let shrinks = self.shrinks.clone();
         let value = Rc::new(f(&self.value));
+        let regrow = self.regrow.is_some().then(|| {
+            let (source, f) = (self.clone(), f.clone());
+            Rc::new(move || source.refresh().map_rc(f.clone())) as RegrowFn<U>
+        });
         Shrinkable {
             value,
+            regrow,
             shrinks: Rc::new(move || {
                 let f = f.clone();
                 Box::new(shrinks().map(move |s| s.map_rc(f.clone())))
@@ -96,11 +141,17 @@ impl<T: 'static> Shrinkable<T> {
     fn flat_map_rc<U: 'static>(&self, f: Rc<dyn Fn(&T) -> Shrinkable<U>>) -> Shrinkable<U> {
         let shrinks = self.shrinks.clone();
         let result = f(&self.value);
+        let regrow = self.regrow.is_some().then(|| {
+            let (source, f) = (self.clone(), f.clone());
+            Rc::new(move || source.refresh().flat_map_rc(f.clone())) as RegrowFn<U>
+        });
         let f2 = f.clone();
-        result.with(move || {
+        let mut out = result.with(move || {
             let f = f2.clone();
             Box::new(shrinks().map(move |s| s.flat_map_rc(f.clone())))
-        })
+        });
+        out.regrow = regrow;
+        out
     }
 
     /// Keeps only shrinks satisfying `pred` (recursively). The value itself
@@ -111,8 +162,13 @@ impl<T: 'static> Shrinkable<T> {
 
     fn filter_rc(&self, pred: Rc<dyn Fn(&T) -> bool>) -> Shrinkable<T> {
         let shrinks = self.shrinks.clone();
+        let regrow = self.regrow.is_some().then(|| {
+            let (source, pred) = (self.clone(), pred.clone());
+            Rc::new(move || source.refresh().filter_rc(pred.clone())) as RegrowFn<T>
+        });
         Shrinkable {
             value: self.value.clone(),
+            regrow,
             shrinks: Rc::new(move || {
                 let p1 = pred.clone();
                 let p2 = pred.clone();
@@ -135,6 +191,7 @@ impl<T: 'static> Shrinkable<T> {
         let copy = self.clone();
         Shrinkable {
             value: self.value.clone(),
+            regrow: None,
             shrinks: Rc::new(move || {
                 let t1 = then.clone();
                 let t2 = then.clone();
@@ -157,12 +214,14 @@ impl<T: 'static> Shrinkable<T> {
         if is_leaf {
             Shrinkable {
                 value: self.value.clone(),
+            regrow: None,
                 shrinks: Rc::new(move || then(&copy)),
             }
         } else {
             let shrinks = self.shrinks.clone();
             Shrinkable {
                 value: self.value.clone(),
+            regrow: None,
                 shrinks: Rc::new(move || {
                     let t = then.clone();
                     Box::new(shrinks().map(move |s| s.and_then_rc(t.clone())))

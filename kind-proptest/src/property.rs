@@ -5,6 +5,7 @@ use crate::gen::Gen;
 use crate::random::Random;
 use crate::shrinkable::Shrinkable;
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
@@ -148,6 +149,7 @@ impl Property {
     ) -> Result<(), PropertyFailure<G::Value>>
     where
         G: Gen,
+        G::Value: Debug,
         R: PropertyResult,
     {
         install_quiet_hook();
@@ -194,15 +196,25 @@ impl Property {
 
     /// Greedy depth-first shrinking: repeatedly move to the first failing
     /// child until no child fails.
-    fn shrink<T: 'static>(
+    ///
+    /// No value is tried twice: a shrink tree may offer the same value along
+    /// several paths. Values are identified by their `Debug` text, so a type
+    /// whose `Debug` hides fields could have a distinct candidate skipped
+    /// (a less minimal result, never a wrong one).
+    fn shrink<T: Debug + 'static>(
         &self,
         mut current: Shrinkable<T>,
         mut message: String,
         fails: &dyn Fn(&T) -> Option<String>,
     ) -> (Shrinkable<T>, String, usize) {
         let mut steps = 0;
+        let mut tried = HashSet::new();
+        tried.insert(format!("{:?}", current.value()));
         'outer: while steps < self.max_shrink_steps {
             for child in current.shrinks() {
+                if !tried.insert(format!("{:?}", child.value())) {
+                    continue;
+                }
                 steps += 1;
                 if let Some(msg) = fails(child.value()) {
                     current = child;
