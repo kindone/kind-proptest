@@ -22,16 +22,14 @@
 ## Next
 - Upstream (cppproptest): a string shrink step can make the string longer, and a
   map can shrink to itself after keys collide. Fixed here; see
-  `tests/shrink_contracts.rs`
-- Upstream gap (cppproptest after defac55): string shrinking with `minSize` > 0
-  never offers the longest allowed front removal, so e.g. "bcd" is unreachable
-  from ("abcd", 3). Rust offers it; consider the same in cppproptest/stringlike
-- Upstream: python-proptest `shrink_string` has the original minSize bug (unused
-  by its generators)
+  `tests/shrink_contracts.rs`. Also fixed upstream now: cppproptest
+  string/stringlike (lengthening + `minSize`>0 reachability), map key-collision,
+  and list element-wise `andThen`→`concat`; python-proptest `shrink_string`
+  minSize and list element chaining; jsproptest string suffix reachability
+- Shrinking reports when it stopped at `max_shrink_steps`
+  (`PropertyFailure::shrink_stopped_at_budget`); simplest-first ordering means an
+  early stop only skips the least valuable near-original refinements
 - Byte/CESU-8/UTF-16 string types, if wanted in Rust
-- Report when shrinking stopped at `max_shrink_steps`
-- Upstream: cppproptest attaches element-wise shrinking with `andThen`, so list
-  values are not shrunk while members can still be removed
 - `aggregate`/`accumulate`/`lazy`/`construct`
 - Weighted `element_of`
 - Distinct-generation budget differs from cppproptest (1024 attempts total there;

@@ -17,6 +17,33 @@ fn integer_failure_shrinks_to_boundary() {
 }
 
 #[test]
+fn full_shrink_is_not_flagged_as_budget_stopped() {
+    let failure = Property::new()
+        .seed(1)
+        .check(integral::<i32>(), |x| *x < 100)
+        .unwrap_err();
+    assert_eq!(*failure.shrunk, 100);
+    assert!(!failure.shrink_stopped_at_budget, "reached the minimum, not a budget stop");
+}
+
+#[test]
+fn tiny_budget_is_reported_as_stopped_early() {
+    // One shrink step cannot reach the boundary (100) from a large value, so
+    // shrinking stops with untried candidates remaining.
+    let failure = Property::new()
+        .seed(1)
+        .max_shrink_steps(1)
+        .check(integral::<i32>(), |x| *x < 100)
+        .unwrap_err();
+    assert!(failure.shrink_steps <= 1);
+    assert!(failure.shrink_stopped_at_budget, "should report the budget stop");
+    assert!(
+        format!("{failure}").contains("stopped at step budget"),
+        "the report should mention the budget stop"
+    );
+}
+
+#[test]
 fn negative_failure_shrinks_to_boundary() {
     let failure = Property::new()
         .seed(2)

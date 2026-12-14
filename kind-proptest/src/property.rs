@@ -74,15 +74,23 @@ pub struct PropertyFailure<T> {
     pub original: Rc<T>,
     pub shrunk: Rc<T>,
     pub shrink_steps: usize,
+    /// True if shrinking stopped at the step budget while untried (near-original,
+    /// least valuable) candidates remained, so the result may not be fully minimal.
+    pub shrink_stopped_at_budget: bool,
     pub message: String,
 }
 
 impl<T: Debug> std::fmt::Display for PropertyFailure<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let budget_note = if self.shrink_stopped_at_budget {
+            " (stopped at step budget; result may not be fully minimal)"
+        } else {
+            ""
+        };
         write!(
             f,
-            "property failed (seed {}, run {}, {} shrink steps)\n  original: {:?}\n  shrunk:   {:?}\n  reason:   {}\n  reproduce with KIND_PROPTEST_SEED={}",
-            self.seed, self.run, self.shrink_steps, self.original, self.shrunk, self.message, self.seed
+            "property failed (seed {}, run {}, {} shrink steps{})\n  original: {:?}\n  shrunk:   {:?}\n  reason:   {}\n  reproduce with KIND_PROPTEST_SEED={}",
+            self.seed, self.run, self.shrink_steps, budget_note, self.original, self.shrunk, self.message, self.seed
         )
     }
 }
@@ -168,13 +176,14 @@ impl Property {
         for run in 0..self.runs {
             let shr = gen.generate(&mut rng);
             if let Some(msg) = run_one(shr.value()) {
-                let (shrunk, message, steps) = self.shrink(shr.clone(), msg, &run_one);
+                let (shrunk, message, steps, stopped) = self.shrink(shr.clone(), msg, &run_one);
                 return Err(PropertyFailure {
                     seed,
                     run,
                     original: shr.value_rc(),
                     shrunk: shrunk.value_rc(),
                     shrink_steps: steps,
+                    shrink_stopped_at_budget: stopped,
                     message,
                 });
             }
@@ -201,33 +210,44 @@ impl Property {
     /// several paths. Values are identified by their `Debug` text, so a type
     /// whose `Debug` hides fields could have a distinct candidate skipped
     /// (a less minimal result, never a wrong one).
+    /// Returns the shrunk value, its failure message, the number of candidates
+    /// tried, and whether shrinking stopped because the step budget ran out
+    /// while untried candidates remained (as opposed to reaching a value with no
+    /// failing simplification). Because candidates are ordered simplest-first,
+    /// an early stop only skips the least valuable, near-original refinements.
     fn shrink<T: Debug + 'static>(
         &self,
         mut current: Shrinkable<T>,
         mut message: String,
         fails: &dyn Fn(&T) -> Option<String>,
-    ) -> (Shrinkable<T>, String, usize) {
+    ) -> (Shrinkable<T>, String, usize, bool) {
         let mut steps = 0;
         let mut tried = HashSet::new();
         tried.insert(format!("{:?}", current.value()));
-        'outer: while steps < self.max_shrink_steps {
+        loop {
+            let mut advanced = false;
             for child in current.shrinks() {
                 if !tried.insert(format!("{:?}", child.value())) {
                     continue;
+                }
+                // A new, untried candidate exists but the budget is spent: stop
+                // early rather than try it.
+                if steps >= self.max_shrink_steps {
+                    return (current, message, steps, true);
                 }
                 steps += 1;
                 if let Some(msg) = fails(child.value()) {
                     current = child;
                     message = msg;
-                    continue 'outer;
-                }
-                if steps >= self.max_shrink_steps {
-                    break 'outer;
+                    advanced = true;
+                    break;
                 }
             }
-            break;
+            if !advanced {
+                // Exhausted this node's candidates with none failing: minimal.
+                return (current, message, steps, false);
+            }
         }
-        (current, message, steps)
     }
 }
 
