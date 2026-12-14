@@ -19,6 +19,7 @@ pub mod property;
 pub mod random;
 pub mod shrinkable;
 pub mod shrinker;
+pub mod stateful;
 
 pub mod prelude {
     pub use crate::gen::{
@@ -39,4 +40,5 @@ pub mod prelude {
     pub use crate::property::{for_all, Property, PropertyFailure, PropertyResult};
     pub use crate::random::Random;
     pub use crate::shrinkable::Shrinkable;
+    pub use crate::stateful::{stateful, Action, StatefulFailure, StatefulProperty};
 }

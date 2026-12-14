@@ -55,6 +55,18 @@ fn install_quiet_hook() {
     });
 }
 
+/// Runs `f` with the panic hook silenced, catching any unwind and returning
+/// its message. Shared with the stateful runner, whose action-sequence
+/// generation must advance simulated state without the default hook printing
+/// an (expected, caught) panic.
+pub(crate) fn run_silently<R>(f: impl FnOnce() -> R) -> Result<R, String> {
+    install_quiet_hook();
+    SILENT.with(|s| s.set(true));
+    let out = catch_unwind(AssertUnwindSafe(f));
+    SILENT.with(|s| s.set(false));
+    out.map_err(panic_message)
+}
+
 fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         (*s).to_string()
@@ -164,12 +176,9 @@ impl Property {
         let seed = self.resolve_seed();
         let mut rng = Random::new(seed);
         let run_one = |v: &G::Value| -> Option<String> {
-            SILENT.with(|s| s.set(true));
-            let outcome = catch_unwind(AssertUnwindSafe(|| prop(v).failure()));
-            SILENT.with(|s| s.set(false));
-            match outcome {
+            match run_silently(|| prop(v).failure()) {
                 Ok(f) => f,
-                Err(payload) => Some(format!("panicked: {}", panic_message(payload))),
+                Err(msg) => Some(format!("panicked: {msg}")),
             }
         };
 
