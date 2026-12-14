@@ -291,6 +291,49 @@ fn map_tree_always_progresses() {
     });
 }
 
+// ---- aggregate (dependent chain) ------------------------------------------
+
+/// Builds a dependent-chain shrinkable from explicit element values, each using
+/// the integral shrinker (target 0), exactly as `aggregate` does internally.
+fn aggregate_tree(values: &[i32], min: usize) -> Shrinkable<Vec<i32>> {
+    use kind_proptest::shrinker::listlike::shrink_aggregate;
+    shrink_aggregate(values.iter().map(|x| shrink_integral(*x)).collect(), min)
+}
+
+/// A random chain and a `min_size` within its length.
+fn chain_and_min() -> BoxGen<(Vec<i32>, usize)> {
+    chain(vec_of(int_range(-30i32, 30), 1, 8), |v| int_range(0usize, v.len()))
+}
+
+/// Progress: every edge strictly decreases `(length, |last element|)`. Length
+/// shrinks drop a whole element; last-element shrinks reduce the final
+/// magnitude toward zero. So the tree is well-founded and shrinking terminates.
+#[test]
+fn aggregate_tree_always_progresses() {
+    let measure = |v: &Vec<i32>| (v.len(), v.last().map(|x| x.unsigned_abs()).unwrap_or(0));
+    let step = move |p: &Vec<i32>, c: &Vec<i32>| measure(c) < measure(p);
+    Property::new().seed(21).runs(80).run(chain_and_min(), move |(v, min)| {
+        walk_distinct(&aggregate_tree(v, *min), &step);
+    });
+}
+
+/// Domain: a dependent chain only ever shrinks to a *prefix*, optionally with a
+/// smaller last element. Every reached node keeps `min_size ≤ len ≤ original`,
+/// and its leading `len-1` positions are exactly the original chain's — no
+/// interior element is dropped or altered.
+#[test]
+fn aggregate_tree_keeps_every_prefix_element_fixed() {
+    Property::new().seed(22).runs(80).run(chain_and_min(), |(v, min)| {
+        for node in walk_distinct(&aggregate_tree(v, *min), &any_step) {
+            assert!(node.len() >= *min && node.len() <= v.len(), "{node:?}");
+            if !node.is_empty() {
+                let keep = node.len() - 1;
+                assert_eq!(node[..keep], v[..keep], "prefix element changed: {node:?}");
+            }
+        }
+    });
+}
+
 // ---- minimality of what the runner reports --------------------------------
 
 /// Failing predicates: (kind, threshold).

@@ -10,8 +10,18 @@ use std::hash::Hash;
 
 /// Draws `target` values whose identity (as judged by `is_new`) is distinct.
 /// Panics rather than looping forever when the generator cannot supply enough
-/// distinct values. (cppproptest caps this at 1024 attempts in total; here the
-/// budget also grows with the target size.)
+/// distinct values.
+///
+/// cppproptest uses a flat 1024-attempt cap, but its default maximum container
+/// size is 200 — and filling a *dense* request (the universe of distinct values
+/// barely larger than `target`) is the coupon-collector problem, whose expected
+/// draw count is `target · H(target) ≈ target · ln(target)`. For `target = 200`
+/// that is ≈1175 draws, so cppproptest's cap makes a full-size dense set fail
+/// outright more often than not. The budget here instead scales as a multiple
+/// of `target · log2(target)` (with the same 1024 floor), giving several times
+/// the coupon-collector expectation — spurious failure is astronomically
+/// unlikely for realistic sizes, while a genuinely impossible request
+/// (`target` greater than the universe) still fails fast once it is exhausted.
 fn generate_distinct<G: Gen>(
     rng: &mut Random,
     gen: &G,
@@ -19,7 +29,12 @@ fn generate_distinct<G: Gen>(
     mut is_new: impl FnMut(&G::Value) -> bool,
     what: &str,
 ) -> Vec<Shrinkable<G::Value>> {
-    let budget = 1024usize.max(16 * target);
+    // log2(target)+1 ≥ ln(target) for all target ≥ 1; 0 when target == 0.
+    let log2_plus = (usize::BITS - target.leading_zeros()) as usize;
+    let budget = 6usize
+        .saturating_mul(target)
+        .saturating_mul(log2_plus)
+        .max(1024);
     let mut out = Vec::with_capacity(target);
     let mut attempts = 0;
     while out.len() < target && attempts < budget {
@@ -207,5 +222,25 @@ mod tests {
         // needs many attempts: all 200 of 200 possible values
         let s = btree_set_of(int_range(0i32, 199), 200, 200).generate(&mut rng);
         assert_eq!(s.value().len(), 200);
+    }
+
+    /// Reliability property (`¬∃ seed: a feasible dense request fails`): a set
+    /// that demands the entire universe of `n` distinct values must fill
+    /// exactly, for every seed. This is the coupon-collector worst case and the
+    /// exact scenario cppproptest's flat 1024-attempt cap fails. Generation is
+    /// seed-deterministic, so passing across this fixed seed sweep locks the
+    /// budget in as sufficient.
+    #[test]
+    fn dense_requests_never_spuriously_fail() {
+        for n in [16usize, 50, 100, 200] {
+            for seed in 0..64 {
+                let mut rng = Random::new(seed);
+                let s = btree_set_of(int_range(0i32, n as i32 - 1), n, n).generate(&mut rng);
+                assert_eq!(s.value().len(), n, "n={n} seed={seed}");
+                // and it really is the whole universe
+                assert_eq!(*s.value().iter().min().unwrap(), 0);
+                assert_eq!(*s.value().iter().max().unwrap(), n as i32 - 1);
+            }
+        }
     }
 }
