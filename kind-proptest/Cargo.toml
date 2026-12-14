@@ -10,4 +10,4 @@ keywords = ["testing", "property-based-testing", "quickcheck", "shrinking"]
 categories = ["development-tools::testing"]
 
 [dependencies]
-# kind-proptest-macros will be added once it has content
+kind-proptest-macros = { path = "../kind-proptest-macros", version = "0.1.0" }

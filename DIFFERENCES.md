@@ -55,7 +55,18 @@ values are generated, not how they shrink.
   (not cppproptest's `andThen`) makes them reachable at every length, not only
   once length can no longer shrink.
 - **No `construct` combinator.** Rust has no variadic constructor; `tuple(...)
-  .map(ctor)` covers it.
+  .map(ctor)` covers it, and `#[derive(Arbitrary)]` generates exactly that.
+
+## Derive macros
+
+- **`#[derive(Arbitrary)]` instead of hand-written `Arbitrary<T>` specialisations.**
+  cppproptest registers a per-type `Arbitrary<T>` and builds composite generators
+  with `construct<T>(gens…)`. Rust has no reflection but has proc-macros, so here
+  an `Arbitrary` trait (`fn arbitrary() -> BoxGen<Self>`) has built-in impls for
+  the primitives/containers, and the derive composes a struct's fields with
+  `tuple(...).map(...)` — the same role `construct` played, generated at compile
+  time (as the `arbitrary` / `proptest` crates do). Values shrink field-by-field
+  for free. (Enums, attributes and recursion handling are in progress.)
 
 ## Stateful testing
 

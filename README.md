@@ -21,6 +21,11 @@ for_all(zip(ascii_string(0, 20), vec_of(integral::<i32>(), 0, 10)), |(s, v)| {
 // floats are finite unless you ask for NaN / +inf / -inf
 for_all(floating::<f64>(), |x| x.is_finite());
 let _special = floating_with::<f64>(0.1, 0.05, 0.05);
+
+// derive a generator for your own types; it shrinks field-by-field
+#[derive(Debug, Clone, Arbitrary)]
+struct Rect { w: u8, h: u8, label: String }
+for_all(Rect::arbitrary(), |r| r.label.chars().count() <= 16);
 ```
 
 ## License

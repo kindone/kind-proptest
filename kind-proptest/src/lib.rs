@@ -13,6 +13,7 @@
 //! let _special = floating_with::<f64>(0.1, 0.05, 0.05);
 //! ```
 
+pub mod arbitrary;
 pub mod concurrent;
 pub mod gen;
 pub mod generator;
@@ -22,7 +23,13 @@ pub mod shrinkable;
 pub mod shrinker;
 pub mod stateful;
 
+/// Derive macro for [`Arbitrary`](arbitrary::Arbitrary). Shares its name with
+/// the trait (different namespaces), so one import brings both.
+pub use kind_proptest_macros::Arbitrary;
+
 pub mod prelude {
+    pub use crate::arbitrary::{Arbitrary, DEFAULT_MAX_LEN};
+    pub use kind_proptest_macros::Arbitrary;
     pub use crate::gen::{
         accumulate, aggregate, chain, derive, element_of, element_of_weighted, just, lazy, one_of,
         one_of_weighted, rest, tuple, weighted, zip, BoxGen, Gen, TupleGen, Weighted,

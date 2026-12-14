@@ -81,7 +81,19 @@
   `tests/stateful.rs::state_dependent_set_bug_shrinks_to_minimum` proves the
   state-dependent case shrinks correctly without it.
 
+- Derive macros (`kind-proptest-macros`): the `Arbitrary` trait (a type's default
+  generator) with built-in impls for primitives, `String`, `Option`/`Vec`/`Box`,
+  the std sets/maps and tuples; and `#[derive(Arbitrary)]` for structs (named,
+  tuple, unit, generic — composes fields with `tuple(...).map(...)`, so values
+  shrink field-by-field). Enums, field/variant attributes
+  (`#[proptest(gen = ...)]`, weights), and recursion handling are next. See
+  `tests/derive.rs`.
+
 ## Later
+- Derive macro follow-ups: enums (`one_of_weighted` over variants), field/variant
+  attributes (custom generator, bounded range, variant weight, skip), recursion
+  handling (`lazy` + size budget) so self-referential types terminate, and
+  structs with more than 6 fields.
 - Stateful testing enhancements:
   - generate and shrink the initial state too (currently a fixed factory)
   - optional end-of-sequence `postcheck` hook (per-action asserts cover most of it)
