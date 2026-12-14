@@ -161,6 +161,71 @@ fn field_gen_override_shrinks_within_its_domain() {
 }
 
 // ---------------------------------------------------------------------------
+// Field attribute: #[proptest(default)] / #[proptest(default = EXPR)]
+// ---------------------------------------------------------------------------
+
+// A type that does NOT implement Arbitrary — pinning it is what lets the
+// derive compile at all. This is the feature's main affordance.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Handle(u32);
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+struct Partial {
+    tested: i32,
+    #[proptest(default)]
+    tags: Vec<u8>, // always empty
+    #[proptest(default = 42u64)]
+    pinned: u64,
+    #[proptest(default)]
+    handle: Handle, // not Arbitrary — allowed because it is pinned
+}
+
+#[test]
+fn pinned_fields_are_constant_and_need_no_arbitrary() {
+    let mut rng = Random::new(1);
+    let g = Partial::arbitrary();
+    let mut saw_varied_tested = false;
+    let first = g.generate(&mut rng).value().tested;
+    for _ in 0..1000 {
+        let p = g.generate(&mut rng).value().clone();
+        assert!(p.tags.is_empty(), "default field was generated: {p:?}");
+        assert_eq!(p.pinned, 42, "default = EXPR not honoured: {p:?}");
+        assert_eq!(p.handle, Handle(0), "default handle not honoured: {p:?}");
+        saw_varied_tested |= p.tested != first;
+    }
+    assert!(saw_varied_tested, "the non-pinned field should still vary");
+}
+
+#[test]
+fn pinned_fields_do_not_shrink() {
+    // Spec: shrinking minimises the generated field but leaves pinned fields at
+    // their fixed values — they are not part of the search space.
+    let failure = Property::new()
+        .seed(2)
+        .check(Partial::arbitrary(), |_p| false)
+        .unwrap_err();
+    assert_eq!(failure.shrunk.tested, 0, "generated field should minimise");
+    assert!(failure.shrunk.tags.is_empty());
+    assert_eq!(failure.shrunk.pinned, 42, "pinned field must not shrink toward 0");
+    assert_eq!(failure.shrunk.handle, Handle(0));
+}
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+struct AllPinned {
+    #[proptest(default = 7u8)]
+    a: u8,
+    #[proptest(default)]
+    b: String,
+}
+
+#[test]
+fn all_fields_pinned_is_a_constant_generator() {
+    let mut rng = Random::new(3);
+    let v = AllPinned::arbitrary().generate(&mut rng).value().clone();
+    assert_eq!(v, AllPinned { a: 7, b: String::new() });
+}
+
+// ---------------------------------------------------------------------------
 // Variant attribute: #[proptest(weight = N)]
 // ---------------------------------------------------------------------------
 

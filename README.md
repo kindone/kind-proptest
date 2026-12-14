@@ -47,6 +47,12 @@ for_all(Percent::arbitrary(), |p| p.value <= 100);
 #[derive(Debug, Clone, Arbitrary)]
 enum Load { #[proptest(weight = 9)] Light, #[proptest(weight = 1)] Heavy }
 for_all(Load::arbitrary(), |_l| true);
+
+// pin a field to a constant with #[proptest(default)] — it is never generated
+// or shrunk, and its type need not implement Arbitrary
+#[derive(Debug, Clone, Arbitrary)]
+struct Session { user: u32, #[proptest(default)] cache: Vec<u8> }
+for_all(Session::arbitrary(), |s| s.cache.is_empty());
 ```
 
 ## License

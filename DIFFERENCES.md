@@ -91,9 +91,18 @@ values are generated, not how they shrink.
 - **Variant weights via an attribute.** `#[proptest(weight = N)]` on an enum
   variant sets its relative selection frequency (default `1`, and `0` is never
   generated); the macro switches from `one_of` to the normalised
-  `one_of_weighted`. Not yet supported on recursive enums. (Skip/default and a
-  true size budget for branch-heavy recursive variants such as `Vec<Self>` are
-  still to come.)
+  `one_of_weighted`. Not yet supported on recursive enums.
+- **Pinned fields via an attribute.** `#[proptest(default)]` (or
+  `#[proptest(default = EXPR)]`) on a struct field or variant field fixes it to
+  a constant (`Default::default()`, or `EXPR`): it is never generated, never
+  shrunk, needs no `Arbitrary` impl, and does not count toward the 6-field
+  tuple limit — the escape hatch for a non-`Arbitrary` field (a handle,
+  `PhantomData`, third-party type) or a value you want held fixed while fuzzing
+  the rest. `gen` and `default` are mutually exclusive (a field is generated or
+  pinned). We deliberately did *not* add a `skip` keyword: on a field it would
+  duplicate `default`, and on a variant it would duplicate `weight = 0` — one
+  spelling per concept. (A true size budget for branch-heavy recursive variants
+  such as `Vec<Self>` is still to come.)
 
 ## Stateful testing
 

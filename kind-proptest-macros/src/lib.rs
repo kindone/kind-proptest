@@ -16,10 +16,16 @@
 //!    (A branch-heavy recursive variant such as `Vec<Self>` can still generate
 //!    large values up to the depth limit.)
 //!
-//! A field (in a struct or an enum variant) may override its generator with
-//! `#[proptest(gen = EXPR)]`, where `EXPR` is any `Gen` for the field's type
-//! (e.g. `#[proptest(gen = int_range(1, 10))]`). The override participates in
-//! shrinking like any other field.
+//! A field (in a struct or an enum variant) controls how it is produced:
+//!
+//!  * `#[proptest(gen = EXPR)]` — generate it with a custom `Gen` for the
+//!    field's type (e.g. `#[proptest(gen = int_range(1, 10))]`); it shrinks
+//!    like any other field.
+//!  * `#[proptest(default)]` / `#[proptest(default = EXPR)]` — pin it to a
+//!    constant (`Default::default()`, or `EXPR`). A pinned field is never
+//!    generated and never shrunk, needs no `Arbitrary` impl, and does not count
+//!    toward the 6-field tuple limit. The two are mutually exclusive: a field
+//!    is either generated or pinned.
 //!
 //! An enum variant may set its relative selection frequency with
 //! `#[proptest(weight = N)]` (default `1`); a `0` weight is never generated.
@@ -40,9 +46,6 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
 
     let body = match &input.data {
         Data::Struct(s) => {
-            if let Some(e) = too_many_fields(&name, &s.fields) {
-                return e;
-            }
             let ctor = quote! { #name };
             fields_gen(&ctor, &s.fields)
         }
@@ -60,9 +63,6 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
             let mut any_recursive = false;
             let mut any_weight = false;
             for v in &e.variants {
-                if let Some(e) = too_many_fields(&v.ident, &v.fields) {
-                    return e;
-                }
                 let weight = match variant_weight(v) {
                     Ok(w) => {
                         any_weight |= w.is_some();
@@ -143,51 +143,76 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
     .into()
 }
 
-fn too_many_fields(at: &Ident, fields: &Fields) -> Option<TokenStream> {
-    (fields.len() > 6).then(|| {
-        err(
-            at,
-            "derive(Arbitrary) supports at most 6 fields; write the generator by \
-             hand with tuple/map, or split the type",
-        )
-    })
+/// How a field gets its value.
+enum FieldSource {
+    /// `<FieldTy as Arbitrary>::arbitrary()` — the default.
+    Arbitrary,
+    /// `#[proptest(gen = EXPR)]` — generate with a custom `Gen`.
+    Gen(syn::Expr),
+    /// `#[proptest(default)]` / `#[proptest(default = EXPR)]` — a constant that
+    /// is never generated and never shrunk. `None` means `Default::default()`.
+    Pinned(Option<syn::Expr>),
 }
 
-/// The generator for one struct or enum variant, constructing it with
-/// `ctor` (e.g. `Point` or `List::Cons`). Each field uses its
-/// `#[proptest(gen = ...)]` override if present, otherwise its `Arbitrary`
-/// generator. Returns a compile error token stream on a malformed attribute.
+/// The generator for one struct or enum variant, constructing it with `ctor`
+/// (e.g. `Point` or `List::Cons`).
+///
+/// `#[proptest(gen = EXPR)]` fields are generated with a custom `Gen`;
+/// `#[proptest(default[= EXPR])]` fields are pinned constants that drop out of
+/// the generator (so they are not generated, not shrunk, and need no
+/// `Arbitrary` impl); every other field uses its `Arbitrary` generator. Only
+/// generated fields count toward the 6-field tuple limit. Returns a compile
+/// error token stream on a malformed or conflicting attribute.
 fn fields_gen(ctor: &TokenStream2, fields: &Fields) -> TokenStream2 {
-    let n = fields.len();
-
-    // Per-field generator expression: the override, or `<Ty>::arbitrary()`.
-    let field_gens: Vec<TokenStream2> = match fields
+    let sources: Vec<FieldSource> = match fields
         .iter()
-        .map(field_generator)
+        .map(field_source)
         .collect::<Result<Vec<_>, _>>()
     {
         Ok(v) => v,
         Err(e) => return e.to_compile_error(),
     };
 
-    // Per-field value expressions: the map closure binds `__v` for one field or
-    // `__t` (a reference to the generated tuple) for several.
-    let vals: Vec<TokenStream2> = match n {
-        0 => vec![],
-        1 => vec![quote! { ::core::clone::Clone::clone(__v) }],
-        _ => (0..n)
-            .map(|i| {
-                let idx = Index::from(i);
-                quote! { ::core::clone::Clone::clone(&__t.#idx) }
-            })
-            .collect(),
-    };
+    // Generated fields form the tuple; pinned fields are inlined constants.
+    let gen_count = sources
+        .iter()
+        .filter(|s| !matches!(s, FieldSource::Pinned(_)))
+        .count();
+    if gen_count > 6 {
+        return syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "derive(Arbitrary) supports at most 6 generated fields; pin some with \
+             #[proptest(default)], write the generator by hand, or split the type",
+        )
+        .to_compile_error();
+    }
+
+    // Value expression for each field, in declaration order. Generated fields
+    // read from the tuple slot they occupy (`__v` when there is only one);
+    // pinned fields inline their constant.
+    let mut gens: Vec<TokenStream2> = Vec::new();
+    let mut vals: Vec<TokenStream2> = Vec::new();
+    for (field, source) in fields.iter().zip(&sources) {
+        match source {
+            FieldSource::Pinned(None) => vals.push(quote! { ::core::default::Default::default() }),
+            FieldSource::Pinned(Some(expr)) => vals.push(quote! { #expr }),
+            FieldSource::Gen(expr) => {
+                vals.push(slot_val(gen_count, gens.len()));
+                gens.push(quote! { #expr });
+            }
+            FieldSource::Arbitrary => {
+                let ty = &field.ty;
+                vals.push(slot_val(gen_count, gens.len()));
+                gens.push(quote! { <#ty as ::kind_proptest::arbitrary::Arbitrary>::arbitrary() });
+            }
+        }
+    }
     let built = build_ctor(ctor, fields, &vals);
 
-    match n {
+    match gen_count {
         0 => quote! { ::kind_proptest::gen::just(#built) },
         1 => {
-            let g0 = &field_gens[0];
+            let g0 = &gens[0];
             quote! {{
                 use ::kind_proptest::gen::Gen as _;
                 (#g0).map(|__v| #built)
@@ -195,40 +220,60 @@ fn fields_gen(ctor: &TokenStream2, fields: &Fields) -> TokenStream2 {
         }
         _ => quote! {{
             use ::kind_proptest::gen::Gen as _;
-            ::kind_proptest::gen::tuple(( #(#field_gens),* )).map(|__t| #built)
+            ::kind_proptest::gen::tuple(( #(#gens),* )).map(|__t| #built)
         }},
     }
 }
 
-/// The generator expression for one field: a `#[proptest(gen = EXPR)]` override
-/// if present, otherwise `<FieldTy as Arbitrary>::arbitrary()`.
-fn field_generator(field: &syn::Field) -> syn::Result<TokenStream2> {
-    if let Some(expr) = field_gen_override(field)? {
-        Ok(quote! { #expr })
+/// The value expression for a generated field occupying tuple slot `slot` of
+/// `gen_count` generated fields.
+fn slot_val(gen_count: usize, slot: usize) -> TokenStream2 {
+    if gen_count == 1 {
+        quote! { ::core::clone::Clone::clone(__v) }
     } else {
-        let ty = &field.ty;
-        Ok(quote! { <#ty as ::kind_proptest::arbitrary::Arbitrary>::arbitrary() })
+        let idx = Index::from(slot);
+        quote! { ::core::clone::Clone::clone(&__t.#idx) }
     }
 }
 
-/// Parses `#[proptest(gen = EXPR)]` on a field, returning the override
-/// expression. Errors on an unknown key or malformed attribute.
-fn field_gen_override(field: &syn::Field) -> syn::Result<Option<syn::Expr>> {
-    let mut found = None;
+/// Parses the `#[proptest(...)]` attributes on a field into its [`FieldSource`].
+/// Errors on an unknown key, a malformed value, or `gen` and `default` together.
+fn field_source(field: &syn::Field) -> syn::Result<FieldSource> {
+    let mut gen_expr: Option<syn::Expr> = None;
+    let mut pinned: Option<Option<syn::Expr>> = None;
     for attr in &field.attrs {
         if !attr.path().is_ident("proptest") {
             continue;
         }
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("gen") {
-                found = Some(meta.value()?.parse::<syn::Expr>()?);
+                gen_expr = Some(meta.value()?.parse::<syn::Expr>()?);
+                Ok(())
+            } else if meta.path.is_ident("default") {
+                // `default` (flag) or `default = EXPR`.
+                pinned = Some(if meta.input.peek(syn::Token![=]) {
+                    Some(meta.value()?.parse::<syn::Expr>()?)
+                } else {
+                    None
+                });
                 Ok(())
             } else {
-                Err(meta.error("unknown proptest field attribute (expected `gen = ...`)"))
+                Err(meta.error(
+                    "unknown proptest field attribute (expected `gen = ...` or `default[= ...]`)",
+                ))
             }
         })?;
     }
-    Ok(found)
+    match (gen_expr, pinned) {
+        (Some(_), Some(_)) => Err(syn::Error::new_spanned(
+            field,
+            "#[proptest(gen = ...)] and #[proptest(default ...)] are mutually exclusive: a field \
+             is either generated or pinned",
+        )),
+        (Some(g), None) => Ok(FieldSource::Gen(g)),
+        (None, Some(p)) => Ok(FieldSource::Pinned(p)),
+        (None, None) => Ok(FieldSource::Arbitrary),
+    }
 }
 
 /// Builds `Ctor { .. }` / `Ctor(..)` / `Ctor` from field value expressions.
