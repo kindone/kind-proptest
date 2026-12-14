@@ -117,6 +117,64 @@ fn derived_generator_usable_with_for_all() {
 }
 
 // ---------------------------------------------------------------------------
+// Field attribute: #[proptest(gen = ...)] override
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+struct Ranged {
+    #[proptest(gen = int_range(1i32, 10))]
+    a: i32,
+    b: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+enum Tagged {
+    Plain(u32),
+    Bounded(#[proptest(gen = int_range(100u32, 200))] u32),
+}
+
+#[test]
+fn field_gen_override_constrains_generation() {
+    // Spec: the overridden field only ever takes values from its custom
+    // generator's domain; the sibling field keeps the full type range.
+    let mut rng = Random::new(1);
+    let g = Ranged::arbitrary();
+    let mut saw_wide_b = false;
+    for _ in 0..1000 {
+        let r = g.generate(&mut rng).value().clone();
+        assert!((1..=10).contains(&r.a), "override domain violated: {r:?}");
+        saw_wide_b |= !(1..=10).contains(&r.b);
+    }
+    assert!(saw_wide_b, "sibling field should use the full i32 range");
+}
+
+#[test]
+fn field_gen_override_shrinks_within_its_domain() {
+    // Spec: shrinking a field respects the override — it minimises toward the
+    // override's low end (1), not the type's zero. Fails when a >= 5.
+    let failure = Property::new()
+        .seed(2)
+        .check(Ranged::arbitrary(), |r| r.a < 5)
+        .unwrap_err();
+    assert_eq!(failure.shrunk.a, 5, "did not minimise within the override domain");
+    assert_eq!(failure.shrunk.b, 0, "sibling field should still minimise to 0");
+}
+
+#[test]
+fn field_gen_override_on_enum_variant() {
+    let mut rng = Random::new(3);
+    let g = Tagged::arbitrary();
+    let mut saw_bounded = false;
+    for _ in 0..1000 {
+        if let Tagged::Bounded(x) = g.generate(&mut rng).value() {
+            assert!((100..=200).contains(x), "variant override domain violated: {x}");
+            saw_bounded = true;
+        }
+    }
+    assert!(saw_bounded, "the bounded variant should be generated");
+}
+
+// ---------------------------------------------------------------------------
 // Enums
 // ---------------------------------------------------------------------------
 

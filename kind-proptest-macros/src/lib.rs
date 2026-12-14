@@ -16,6 +16,11 @@
 //!    (A branch-heavy recursive variant such as `Vec<Self>` can still generate
 //!    large values up to the depth limit.)
 //!
+//! A field (in a struct or an enum variant) may override its generator with
+//! `#[proptest(gen = EXPR)]`, where `EXPR` is any `Gen` for the field's type
+//! (e.g. `#[proptest(gen = int_range(1, 10))]`). The override participates in
+//! shrinking like any other field.
+//!
 //! Generated code refers to the support crate as `::kind_proptest`, so the
 //! crate must be in scope under that name.
 
@@ -24,7 +29,7 @@ use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
 use syn::{parse_macro_input, parse_quote, Data, DeriveInput, Fields, GenericParam, Ident, Index, Type};
 
-#[proc_macro_derive(Arbitrary)]
+#[proc_macro_derive(Arbitrary, attributes(proptest))]
 pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = input.ident.clone();
@@ -113,10 +118,21 @@ fn too_many_fields(at: &Ident, fields: &Fields) -> Option<TokenStream> {
 }
 
 /// The generator for one struct or enum variant, constructing it with
-/// `ctor` (e.g. `Point` or `List::Cons`).
+/// `ctor` (e.g. `Point` or `List::Cons`). Each field uses its
+/// `#[proptest(gen = ...)]` override if present, otherwise its `Arbitrary`
+/// generator. Returns a compile error token stream on a malformed attribute.
 fn fields_gen(ctor: &TokenStream2, fields: &Fields) -> TokenStream2 {
-    let types: Vec<&Type> = fields.iter().map(|f| &f.ty).collect();
-    let n = types.len();
+    let n = fields.len();
+
+    // Per-field generator expression: the override, or `<Ty>::arbitrary()`.
+    let field_gens: Vec<TokenStream2> = match fields
+        .iter()
+        .map(field_generator)
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(v) => v,
+        Err(e) => return e.to_compile_error(),
+    };
 
     // Per-field value expressions: the map closure binds `__v` for one field or
     // `__t` (a reference to the generated tuple) for several.
@@ -135,22 +151,48 @@ fn fields_gen(ctor: &TokenStream2, fields: &Fields) -> TokenStream2 {
     match n {
         0 => quote! { ::kind_proptest::gen::just(#built) },
         1 => {
-            let t0 = types[0];
+            let g0 = &field_gens[0];
             quote! {{
                 use ::kind_proptest::gen::Gen as _;
-                <#t0 as ::kind_proptest::arbitrary::Arbitrary>::arbitrary().map(|__v| #built)
+                (#g0).map(|__v| #built)
             }}
         }
-        _ => {
-            let arb = types
-                .iter()
-                .map(|t| quote! { <#t as ::kind_proptest::arbitrary::Arbitrary>::arbitrary() });
-            quote! {{
-                use ::kind_proptest::gen::Gen as _;
-                ::kind_proptest::gen::tuple(( #(#arb),* )).map(|__t| #built)
-            }}
-        }
+        _ => quote! {{
+            use ::kind_proptest::gen::Gen as _;
+            ::kind_proptest::gen::tuple(( #(#field_gens),* )).map(|__t| #built)
+        }},
     }
+}
+
+/// The generator expression for one field: a `#[proptest(gen = EXPR)]` override
+/// if present, otherwise `<FieldTy as Arbitrary>::arbitrary()`.
+fn field_generator(field: &syn::Field) -> syn::Result<TokenStream2> {
+    if let Some(expr) = field_gen_override(field)? {
+        Ok(quote! { #expr })
+    } else {
+        let ty = &field.ty;
+        Ok(quote! { <#ty as ::kind_proptest::arbitrary::Arbitrary>::arbitrary() })
+    }
+}
+
+/// Parses `#[proptest(gen = EXPR)]` on a field, returning the override
+/// expression. Errors on an unknown key or malformed attribute.
+fn field_gen_override(field: &syn::Field) -> syn::Result<Option<syn::Expr>> {
+    let mut found = None;
+    for attr in &field.attrs {
+        if !attr.path().is_ident("proptest") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("gen") {
+                found = Some(meta.value()?.parse::<syn::Expr>()?);
+                Ok(())
+            } else {
+                Err(meta.error("unknown proptest field attribute (expected `gen = ...`)"))
+            }
+        })?;
+    }
+    Ok(found)
 }
 
 /// Builds `Ctor { .. }` / `Ctor(..)` / `Ctor` from field value expressions.

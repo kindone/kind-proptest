@@ -37,6 +37,11 @@ for_all(Shape::arbitrary(), |_s| true);
 #[derive(Debug, Clone, Arbitrary)]
 enum Tree { Leaf(u8), Node(Box<Tree>, Box<Tree>) }
 for_all(Tree::arbitrary(), |_t| true);
+
+// override any field's generator with #[proptest(gen = ...)]
+#[derive(Debug, Clone, Arbitrary)]
+struct Percent { #[proptest(gen = int_range(0u8, 100))] value: u8 }
+for_all(Percent::arbitrary(), |p| p.value <= 100);
 ```
 
 ## License

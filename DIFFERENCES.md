@@ -82,9 +82,14 @@ values are generated, not how they shrink.
   prepends the base cases as the first (simplest) candidates, so a deep value
   collapses toward a base case before its fields are touched — giving
   cross-variant shrinking that plain `one_of` does not. A recursive enum with no
-  base case is a compile error. (Field/variant attributes — custom generators,
-  variant weights, skip/bounds — are still to come, as is a true size budget for
-  branch-heavy recursive variants such as `Vec<Self>`.)
+  base case is a compile error.
+- **Field generator overrides via an attribute.** `#[proptest(gen = EXPR)]` on a
+  struct field or enum-variant field swaps in a custom `Gen` (e.g.
+  `#[proptest(gen = int_range(1, 10))]`) in place of the field's `Arbitrary`
+  default. The override shrinks like any other field. This is the Rust analogue
+  of cppproptest passing explicit per-argument generators to `construct<T>(...)`.
+  (Variant weights, skip/default, and a true size budget for branch-heavy
+  recursive variants such as `Vec<Self>` are still to come.)
 
 ## Stateful testing
 
