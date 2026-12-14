@@ -30,9 +30,14 @@
   (`PropertyFailure::shrink_stopped_at_budget`); simplest-first ordering means an
   early stop only skips the least valuable near-original refinements
 - Byte/CESU-8/UTF-16 string types, if wanted in Rust
-- `aggregate`/`accumulate` (sequence combinators). `lazy` done (recursive
-  generators); `construct` is just `tuple(...).map(ctor)` in Rust (no variadic
-  constructor), so no separate combinator is needed
+- `aggregate`/`accumulate` done (dependent-chain sequence combinators):
+  `aggregate` collects the whole chain, `accumulate` keeps only the last value.
+  Chain-aware shrinking (`shrinker::listlike::shrink_aggregate`) drops a suffix
+  to shrink length (only a prefix of a dependent chain is valid) then shrinks
+  the last element, via `concat` not `and_then` so it's reachable at every
+  length. `lazy` done (recursive generators); `construct` is just
+  `tuple(...).map(ctor)` in Rust (no variadic constructor), so no separate
+  combinator is needed
 - Distinct-generation budget differs from cppproptest (1024 attempts total there;
   here `max(1024, 16 * target)`) so dense sets can be filled
 - Edge-value bias for integers (check what cppproptest does first)

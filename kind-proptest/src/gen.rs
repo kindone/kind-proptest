@@ -332,6 +332,89 @@ where
     chain(gen1, gen2gen).map(|(_, u)| u.clone())
 }
 
+/// Builds a dependent chain of values: `gen1` makes the first, then
+/// `gen2gen(previous)` makes each next one, for a count uniform in
+/// `[min_size, max_size]`. Collects them all into a `Vec`.
+///
+/// Shrinks the length (dropping from the back, keeping a valid prefix) down to
+/// `min_size`, then shrinks the final element; middle elements are not shrunk,
+/// since each depends on the one before it (see
+/// [`shrink_aggregate`](crate::shrinker::listlike::shrink_aggregate)). Mirrors
+/// cppproptest's `aggregate`.
+///
+/// ```
+/// use kind_proptest::prelude::*;
+/// // a random walk: each step is within 1 of the previous position
+/// let walk = aggregate(int_range(0i32, 0), |&p| int_range(p - 1, p + 1), 1, 20);
+/// for_all(walk, |steps| steps.windows(2).all(|w| (w[0] - w[1]).abs() <= 1));
+/// ```
+pub fn aggregate<G1, G2>(
+    gen1: G1,
+    gen2gen: impl Fn(&G1::Value) -> G2 + 'static,
+    min_size: usize,
+    max_size: usize,
+) -> BoxGen<Vec<G1::Value>>
+where
+    G1: Gen + 'static,
+    G1::Value: Clone,
+    G2: Gen<Value = G1::Value> + 'static,
+{
+    assert!(min_size <= max_size, "aggregate: min_size > max_size");
+    let gen1 = gen1.boxed();
+    let gen2gen = Rc::new(gen2gen);
+    BoxGen::from_fn(move |rng| {
+        let size = rng.size(min_size, max_size + 1);
+        let mut chain: Vec<Shrinkable<G1::Value>> = Vec::with_capacity(size);
+        if size > 0 {
+            let mut shr = gen1.generate(rng);
+            chain.push(shr.clone());
+            for _ in 1..size {
+                shr = gen2gen(shr.value()).generate(rng);
+                chain.push(shr.clone());
+            }
+        }
+        crate::shrinker::listlike::shrink_aggregate(chain, min_size)
+    })
+}
+
+/// Like [`aggregate`], but yields only the *last* value of the chain instead of
+/// the whole `Vec`. Shrinks the number of steps (toward `min_size`,
+/// regenerating the chain) and then the final value. Mirrors cppproptest's
+/// `accumulate`.
+///
+/// ```
+/// use kind_proptest::prelude::*;
+/// // repeatedly add a small non-negative step, so the result only grows
+/// let g = accumulate(int_range(0i32, 5), |&p| int_range(p, p + 5), 1, 10);
+/// for_all(g, |last| *last >= 0);
+/// ```
+pub fn accumulate<G1, G2>(
+    gen1: G1,
+    gen2gen: impl Fn(&G1::Value) -> G2 + 'static,
+    min_size: usize,
+    max_size: usize,
+) -> BoxGen<G1::Value>
+where
+    G1: Gen + 'static,
+    G1::Value: Clone,
+    G2: Gen<Value = G1::Value> + 'static,
+{
+    assert!(min_size <= max_size, "accumulate: min_size > max_size");
+    let gen1 = gen1.boxed();
+    let gen2gen = Rc::new(gen2gen);
+    derive(crate::generator::integral::int_range(min_size, max_size), move |&steps| {
+        let gen1 = gen1.clone();
+        let gen2gen = gen2gen.clone();
+        BoxGen::from_fn(move |rng| {
+            let mut shr = gen1.generate(rng);
+            for _ in 0..steps {
+                shr = gen2gen(shr.value()).generate(rng);
+            }
+            shr
+        })
+    })
+}
+
 /// A generator with an optional selection weight, for [`one_of_weighted`].
 pub struct Weighted<T: 'static> {
     gen: BoxGen<T>,
@@ -520,6 +603,48 @@ mod tests {
             .unwrap_err();
         // the smallest failing vector is a single element equal to 3
         assert_eq!(*failure.shrunk, vec![3]);
+    }
+
+    #[test]
+    fn aggregate_builds_dependent_chain() {
+        let mut rng = Random::new(7);
+        // each step stays within +1 of the previous position, starting at 0
+        let g = aggregate(just(0i32), |&p| int_range(p, p + 1), 1, 15);
+        for _ in 0..200 {
+            let v = g.generate(&mut rng).value().clone();
+            assert!(!v.is_empty() && v.len() <= 15);
+            assert_eq!(v[0], 0);
+            assert!(v.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 1), "{v:?}");
+        }
+    }
+
+    #[test]
+    fn aggregate_shrinks_to_minimal_dependent_prefix() {
+        // chain is strictly 0,1,2,3,...; property fails once a 2 appears. Only a
+        // prefix is a valid chain, so the minimum is [0,1,2] (the 0 and 1 cannot
+        // be dropped from the middle).
+        let g = aggregate(just(0i32), |&p| just(p + 1), 0, 30);
+        let failure = Property::new().seed(5).check(g, |v| v.iter().all(|&x| x < 2)).unwrap_err();
+        assert_eq!(*failure.shrunk, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn accumulate_yields_last_value() {
+        let mut rng = Random::new(8);
+        // +1 each step, so the final value equals the number of steps
+        let g = accumulate(just(0i32), |&p| just(p + 1), 0, 10);
+        for _ in 0..200 {
+            assert!((0..=10).contains(g.generate(&mut rng).value()));
+        }
+    }
+
+    #[test]
+    fn accumulate_shrinks_steps_toward_minimum() {
+        // final value == step count; property fails at >= 3, so the fewest steps
+        // that still fail is 3.
+        let g = accumulate(just(0i32), |&p| just(p + 1), 0, 20);
+        let failure = Property::new().seed(9).check(g, |last| *last < 3).unwrap_err();
+        assert_eq!(*failure.shrunk, 3);
     }
 
     #[test]

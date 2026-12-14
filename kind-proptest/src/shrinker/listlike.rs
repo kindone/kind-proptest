@@ -155,6 +155,55 @@ fn bulk<E: 'static>(
     }))
 }
 
+/// Shrinking for a *sequentially dependent* chain, where each element was
+/// generated from the one before it (cppproptest's `aggregate`). Two axes,
+/// offered at every node:
+///
+///  * **length** — drop a suffix, keeping a valid prefix, down to `min_size`
+///    (only a prefix of a dependent chain is itself a valid chain, so unlike
+///    [`shrink_vector`] there is no front/middle removal); and
+///  * **last element** — shrink the final element along its own shrink tree,
+///    recursively. Middle elements are never shrunk because every later
+///    element depends on them.
+///
+/// Last-element shrinking is offered via `concat` (after the length shrinks at
+/// *every* node), not `and_then` (only at leaves), so it stays reachable even
+/// when the counterexample needs a length greater than `min_size`.
+pub fn shrink_aggregate<E: Clone + 'static>(chain: Elems<E>, min_size: usize) -> Shrinkable<Vec<E>> {
+    let chain = Rc::new(chain);
+    length_tree(chain, min_size)
+        .concat(|node| last_element(node.value_rc()))
+        .map(|v| v.iter().map(|s| s.value().clone()).collect())
+}
+
+/// Length axis: binary-search the prefix length between `min_size` and the full
+/// length, each node holding the corresponding prefix of `chain`.
+fn length_tree<E: 'static>(chain: Rc<Elems<E>>, min_size: usize) -> Shrinkable<Elems<E>> {
+    let len = chain.len();
+    search_tree((len - min_size) as i128, 0)
+        .map(move |s| *s as usize + min_size)
+        .flat_map(move |new_len| Shrinkable::new(chain[..*new_len].to_vec()))
+}
+
+/// Last-element axis: replace the final element with each of its simpler
+/// values, then keep shrinking the (new) final element.
+fn last_element<E: 'static>(chain: Rc<Elems<E>>) -> ShrinkIter<Elems<E>> {
+    let len = chain.len();
+    if len == 0 {
+        return empty();
+    }
+    // fresh: the preceding elements are fixed, but this one's recorded shrinks
+    // may have been pruned on the way down to here.
+    let last = chain[len - 1].refresh();
+    Box::new(last.shrinks().map(move |replacement| {
+        let mut v: Elems<E> = (*chain).clone();
+        v[len - 1] = replacement;
+        let v = Rc::new(v);
+        let child = v.clone();
+        Shrinkable::with_shrinks((*v).clone(), move || last_element(child.clone()))
+    }))
+}
+
 /// Membership-wise and element-wise shrinking of a vector of shrinkable
 /// elements, mapped to the plain `Vec<E>` value.
 pub fn shrink_vector<E: Clone + 'static>(
@@ -259,6 +308,37 @@ mod tests {
         let first = s.shrinks().next().unwrap();
         // each element's first shrink is its target, 0
         assert_eq!(first.value(), &vec![0, 0, 0]);
+    }
+
+    /// A dependent chain shrinks its length only by dropping a suffix (keeping a
+    /// valid prefix); front/middle removal — valid for an independent list — is
+    /// never offered here.
+    #[test]
+    fn aggregate_shrinks_length_by_dropping_suffix_only() {
+        let s = shrink_aggregate(elems(&[1, 2, 3]), 0);
+        let mut all = vec![];
+        all_values(&s, &mut all);
+        for want in [vec![], vec![1], vec![1, 2], vec![1, 2, 3]] {
+            assert!(all.contains(&want), "missing prefix {want:?} in {all:?}");
+        }
+        // front removal, middle removal, and bare-suffix elements are invalid
+        for bad in [vec![2, 3], vec![1, 3], vec![3], vec![2]] {
+            assert!(!all.contains(&bad), "unexpected non-prefix {bad:?}");
+        }
+    }
+
+    /// Once length can't shrink (min_size == len), the last element shrinks
+    /// along its own tree while the earlier, depended-upon elements stay fixed.
+    #[test]
+    fn aggregate_shrinks_last_element_only() {
+        let s = shrink_aggregate(elems(&[5, 9]), 2);
+        let mut all = vec![];
+        all_values(&s, &mut all);
+        assert!(all.contains(&vec![5, 0]), "last element should reach 0: {all:?}");
+        assert!(
+            all.iter().all(|v| v.len() == 2 && v[0] == 5),
+            "first element must stay fixed: {all:?}"
+        );
     }
 
     /// Single-element dyadic chunks keep full per-element granularity: shrinking
