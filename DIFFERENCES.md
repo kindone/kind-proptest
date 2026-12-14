@@ -1,0 +1,85 @@
+# Differences from cppproptest
+
+`kind-proptest` is a port of [cppproptest](https://github.com/kindone/cppproptest2),
+but it is not a line-for-line translation. Where Rust idioms, the shrinking
+philosophy (greedy, simplest-first, logarithmic jumps), or bugs found along the
+way justified it, behaviour diverges. Every divergence below is intentional and
+covered by tests. Shrink-*tree* differences never affect the cross-port contract
+tests in `tests/shrink_contracts.rs`; distribution-only differences change which
+values are generated, not how they shrink.
+
+## Shrinkers
+
+- **List element-wise shrinking is offered at every node**, as a whole-list
+  *lockstep* step (cppproptest's `shrinkBulk(_, 0, 0)`) followed by a
+  one-at-a-time sweep, chained to member removal with `concat` (not `andThen`).
+  cppproptest wires the lockstep step more narrowly and gates element shrinks
+  behind removal exhaustion; here a long uniform counterexample collapses toward
+  its target in O(depth) steps and single-element shrinks stay reachable from
+  every node.
+- **Integral shrinking targets any value**, not just zero — the binary search is
+  generalised so range/offset generators reuse one shrinker.
+- **The runner never tries a value twice** (global dedup by `Debug` text), so the
+  redundant paths created by offering removal + element shrinks everywhere cost
+  nothing.
+
+## Bugs fixed here (and upstreamed to cppproptest/js/python)
+
+- A string shrink step could make the string *longer*; fixed.
+- `minSize > 0` strings/containers could not reach all valid shorter values; fixed.
+- A map could shrink to itself after two keys collided; collisions are discarded.
+- List element-wise shrinking used `andThen` (only after removal exhaustion)
+  instead of `concat`; fixed so value shrinks are reachable while removals remain.
+
+## Generators
+
+- **Edge-value bias applies to any range.** cppproptest biases toward boundary
+  values (0, ±1, ±2, type extremes) only when the range is the *full* type range
+  — its code flags this with a `// TODO: trueProb arg for boundary values`. Here
+  the 30%-of-the-time edge set also includes the requested range's own endpoints
+  and their neighbours, so off-by-one bugs at custom bounds are hit often.
+  Distribution-only: shrinking is unchanged. `char_range` and the string
+  generators inherit this through `int_range`.
+- **Distinct-generation budget scales with size.** cppproptest caps distinct
+  element/key generation at a flat 1024 attempts, but its default max container
+  size is 200 — above the coupon-collector expectation (`target · ln target ≈
+  1175`) for a dense set, so full-size dense sets fail there more often than not.
+  Here the budget is `≈ 6 · target · log2(target)` (1024 floor): feasible dense
+  requests fill reliably, impossible ones still fail fast.
+
+## Combinators
+
+- **`aggregate`/`accumulate` use chain-aware shrinking via `concat`.** A dependent
+  chain shrinks length by dropping a suffix (only a prefix is a valid chain) and
+  then shrinks the last element; offering the last-element shrinks with `concat`
+  (not cppproptest's `andThen`) makes them reachable at every length, not only
+  once length can no longer shrink.
+- **No `construct` combinator.** Rust has no variadic constructor; `tuple(...)
+  .map(ctor)` covers it.
+
+## Stateful testing
+
+- **Shrinking removes middle actions.** cppproptest only suffix-prunes an action
+  sequence and relies on its "PrefixParams" phase (regenerating each middle action
+  from a per-slot RNG bookmark against the replayed prefix) to keep middle actions
+  valid. Here the ordinary list shrinker removes any member, and every candidate
+  is **re-executed from a fresh initial state**, so only sequences that still
+  reproduce the failure survive. Actions are expected to be self-contained (guard
+  their own preconditions).
+- **No bookmark replay.** Porting cppproptest's PrefixParams phase was tried and
+  reverted: under this crate's greedy, globally-deduplicating shrinker it regresses
+  minimisation. Regenerating a slot from its bookmark reproduces the slot's
+  *original* (un-shrunk) action, whose shrink tree overshoots an already-minimised
+  slot and traps the search one step short of the minimum. Membership-wise removal
+  + re-run already reaches valid minimal sequences without it. See the
+  "Why no bookmark replay" note in `src/stateful.rs`.
+
+## Implementation
+
+- **`Shrinkable` is `Rc`-based and single-threaded.** cppproptest uses
+  `shared_ptr` + type-erased `Any`; here each node is `Rc<T>` + lazy shrink
+  closures. A `Send + Sync` (`Arc`) variant for concurrency testing is future work.
+- **Failures are reported, not thrown.** `Property::check` returns a
+  `PropertyFailure` (with `shrink_stopped_at_budget` when the step budget cut
+  shrinking short — cppproptest has no such flag); `run`/`for_all` panic with a
+  readable, seed-reproducible report.

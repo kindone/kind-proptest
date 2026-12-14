@@ -6,7 +6,9 @@
 
 Import it as `kind_proptest`.
 
-Status: early. See `TODO.md`.
+Status: early. See `TODO.md` for the roadmap and
+[`DIFFERENCES.md`](DIFFERENCES.md) for where (and why) behaviour diverges from
+cppproptest.
 
 ```rust
 use kind_proptest::prelude::*;
