@@ -90,10 +90,11 @@
   recursive enum (a field mentions the type) is split into base/recursive cases
   and built with the `recursive` combinator — depth-bounded generation so it
   terminates, and collapse-to-base shrinking. Fields take a custom generator via
-  `#[proptest(gen = ...)]`. Variant weights are next. See `tests/derive.rs`.
+  `#[proptest(gen = ...)]`, and enum variants a relative `#[proptest(weight =
+  N)]`. See `tests/derive.rs`.
 
 ## Later
-- Derive macro follow-ups: more field/variant attributes (variant `weight`,
+- Derive macro follow-ups: more attributes (variant `weight` on recursive enums,
   `skip`/`default`, explicit `bound`s); a true size *budget* (not just a depth
   limit) so branch-heavy recursive variants such as `Vec<Self>` stay small; and
   structs or variants with more than 6 fields.

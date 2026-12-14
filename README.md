@@ -42,6 +42,11 @@ for_all(Tree::arbitrary(), |_t| true);
 #[derive(Debug, Clone, Arbitrary)]
 struct Percent { #[proptest(gen = int_range(0u8, 100))] value: u8 }
 for_all(Percent::arbitrary(), |p| p.value <= 100);
+
+// bias enum variant selection with #[proptest(weight = N)] (default 1)
+#[derive(Debug, Clone, Arbitrary)]
+enum Load { #[proptest(weight = 9)] Light, #[proptest(weight = 1)] Heavy }
+for_all(Load::arbitrary(), |_l| true);
 ```
 
 ## License

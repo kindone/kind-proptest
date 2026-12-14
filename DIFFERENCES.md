@@ -88,8 +88,12 @@ values are generated, not how they shrink.
   `#[proptest(gen = int_range(1, 10))]`) in place of the field's `Arbitrary`
   default. The override shrinks like any other field. This is the Rust analogue
   of cppproptest passing explicit per-argument generators to `construct<T>(...)`.
-  (Variant weights, skip/default, and a true size budget for branch-heavy
-  recursive variants such as `Vec<Self>` are still to come.)
+- **Variant weights via an attribute.** `#[proptest(weight = N)]` on an enum
+  variant sets its relative selection frequency (default `1`, and `0` is never
+  generated); the macro switches from `one_of` to the normalised
+  `one_of_weighted`. Not yet supported on recursive enums. (Skip/default and a
+  true size budget for branch-heavy recursive variants such as `Vec<Self>` are
+  still to come.)
 
 ## Stateful testing
 

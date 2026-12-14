@@ -160,6 +160,50 @@ fn field_gen_override_shrinks_within_its_domain() {
     assert_eq!(failure.shrunk.b, 0, "sibling field should still minimise to 0");
 }
 
+// ---------------------------------------------------------------------------
+// Variant attribute: #[proptest(weight = N)]
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+enum Biased {
+    #[proptest(weight = 9)]
+    Common,
+    #[proptest(weight = 1)]
+    Rare,
+}
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+enum Gated {
+    #[proptest(weight = 0)]
+    Off,
+    On(u8),
+}
+
+#[test]
+fn variant_weights_bias_selection() {
+    // Spec: a 9:1 weighting makes the heavy variant appear ~90% of the time.
+    let mut rng = Random::new(1);
+    let g = Biased::arbitrary();
+    let n = 20_000;
+    let mut common = 0;
+    for _ in 0..n {
+        if *g.generate(&mut rng).value() == Biased::Common {
+            common += 1;
+        }
+    }
+    let frac = common as f64 / n as f64;
+    assert!((0.87..0.93).contains(&frac), "expected ~0.9 Common, got {frac}");
+}
+
+#[test]
+fn zero_weight_variant_is_never_generated() {
+    let mut rng = Random::new(2);
+    let g = Gated::arbitrary();
+    for _ in 0..10_000 {
+        assert_ne!(*g.generate(&mut rng).value(), Gated::Off, "zero-weight variant was generated");
+    }
+}
+
 #[test]
 fn field_gen_override_on_enum_variant() {
     let mut rng = Random::new(3);

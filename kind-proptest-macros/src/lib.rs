@@ -21,6 +21,10 @@
 //! (e.g. `#[proptest(gen = int_range(1, 10))]`). The override participates in
 //! shrinking like any other field.
 //!
+//! An enum variant may set its relative selection frequency with
+//! `#[proptest(weight = N)]` (default `1`); a `0` weight is never generated.
+//! Weights are not yet supported on recursive enums.
+//!
 //! Generated code refers to the support crate as `::kind_proptest`, so the
 //! crate must be in scope under that name.
 
@@ -48,27 +52,59 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
             }
             // Split variants by whether any field refers back to the enum. A
             // recursive enum is built with `recursive` (depth-bounded generation
-            // + collapse-to-base shrinking); a plain one with `one_of`.
+            // + collapse-to-base shrinking); a plain one with `one_of` (or
+            // `one_of_weighted` when `#[proptest(weight = N)]` is used).
             let mut base = Vec::new();
+            let mut base_weights: Vec<u64> = Vec::new();
             let mut rec = Vec::new();
+            let mut any_recursive = false;
+            let mut any_weight = false;
             for v in &e.variants {
                 if let Some(e) = too_many_fields(&v.ident, &v.fields) {
                     return e;
                 }
+                let weight = match variant_weight(v) {
+                    Ok(w) => {
+                        any_weight |= w.is_some();
+                        w.unwrap_or(1)
+                    }
+                    Err(e) => return e.to_compile_error().into(),
+                };
                 let vident = &v.ident;
                 let ctor = quote! { #name::#vident };
                 let g = fields_gen(&ctor, &v.fields);
                 if variant_is_recursive(v, &name) {
+                    any_recursive = true;
                     // `lazy` defers building the self-referential generator to
                     // generation time, so construction of `arbitrary()` does
                     // not recurse forever.
                     rec.push(quote! { ::kind_proptest::gen::lazy(|| #g) });
                 } else {
                     base.push(g);
+                    base_weights.push(weight);
                 }
             }
+            if any_recursive && any_weight {
+                return err(
+                    &name,
+                    "derive(Arbitrary) does not support `#[proptest(weight = ...)]` on a \
+                     recursive enum yet",
+                );
+            }
             if rec.is_empty() {
-                quote! { ::kind_proptest::gen::one_of(::std::vec![ #(#base),* ]) }
+                if any_weight {
+                    if base_weights.iter().all(|w| *w == 0) {
+                        return err(&name, "derive(Arbitrary): all variant weights are zero");
+                    }
+                    let total: u64 = base_weights.iter().sum();
+                    let items = base.iter().zip(&base_weights).map(|(g, w)| {
+                        let p = *w as f64 / total as f64;
+                        quote! { ::kind_proptest::gen::weighted(#g, #p) }
+                    });
+                    quote! { ::kind_proptest::gen::one_of_weighted(::std::vec![ #(#items),* ]) }
+                } else {
+                    quote! { ::kind_proptest::gen::one_of(::std::vec![ #(#base),* ]) }
+                }
             } else if base.is_empty() {
                 return err(
                     &name,
@@ -214,6 +250,27 @@ fn build_ctor(ctor: &TokenStream2, fields: &Fields, vals: &[TokenStream2]) -> To
 /// base case.
 fn variant_is_recursive(variant: &syn::Variant, name: &Ident) -> bool {
     variant.fields.iter().any(|f| type_mentions(&f.ty, name))
+}
+
+/// Parses `#[proptest(weight = N)]` on a variant (a non-negative integer,
+/// relative to the other variants' weights). Errors on an unknown key.
+fn variant_weight(variant: &syn::Variant) -> syn::Result<Option<u64>> {
+    let mut weight = None;
+    for attr in &variant.attrs {
+        if !attr.path().is_ident("proptest") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("weight") {
+                let lit: syn::LitInt = meta.value()?.parse()?;
+                weight = Some(lit.base10_parse::<u64>()?);
+                Ok(())
+            } else {
+                Err(meta.error("unknown proptest variant attribute (expected `weight = N`)"))
+            }
+        })?;
+    }
+    Ok(weight)
 }
 
 fn type_mentions(ty: &Type, name: &Ident) -> bool {
