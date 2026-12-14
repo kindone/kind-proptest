@@ -181,6 +181,154 @@ fn enum_shrinks_within_the_chosen_variant() {
     assert_eq!(*failure.shrunk, Shape::Circle(50));
 }
 
+// --- Shrink-tree contract: variant stability + progress -------------------
+//
+// Spec:     ∀ seed, ∀ edge (parent → child) in the derived enum's shrink tree:
+//           discriminant(child) == discriminant(parent)  (variant never changes)
+//           AND size(child) < size(parent)                (every edge is progress)
+// @quality: correctness
+// @type:    contract
+//
+// Variant stability is the documented contract of `one_of` (it minimises the
+// fields of the chosen variant, it does not rewrite one variant into another).
+// Progress proves the field shrinks terminate and never revisit a value along a
+// path. Uses a small enum so the two-axis field tree is cheap to walk in full.
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Arbitrary)]
+enum Small {
+    A,
+    B(u8),
+    C(bool, u8),
+}
+
+fn small_size(s: &Small) -> u64 {
+    match s {
+        Small::A => 0,
+        Small::B(x) => *x as u64,
+        Small::C(b, x) => *b as u64 + *x as u64,
+    }
+}
+
+/// Asserts `edge(parent, child)` on every edge of the shrink tree. Each
+/// distinct value's subtree is explored only once — the two-axis field tree
+/// reaches each value along many paths, so a full preorder walk is exponential;
+/// every edge is still visited and checked. Fails if the distinct-value count
+/// exceeds `budget`, so coverage is never silently partial.
+fn walk_edges<T: Clone + Eq + std::hash::Hash + 'static>(
+    root: &Shrinkable<T>,
+    budget: usize,
+    edge: &dyn Fn(&T, &T),
+) {
+    fn go<T: Clone + Eq + std::hash::Hash + 'static>(
+        node: &Shrinkable<T>,
+        seen: &mut std::collections::HashSet<T>,
+        budget: usize,
+        edge: &dyn Fn(&T, &T),
+    ) {
+        for child in node.shrinks() {
+            edge(node.value(), child.value());
+            if seen.insert(child.value().clone()) {
+                assert!(seen.len() < budget, "shrink tree exceeds node budget");
+                go(&child, seen, budget, edge);
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(root.value().clone());
+    go(root, &mut seen, budget, edge);
+}
+
+#[test]
+fn enum_shrink_tree_keeps_variant_and_makes_progress() {
+    use std::mem::discriminant;
+    let g = Small::arbitrary();
+    for seed in 0..200u64 {
+        let mut rng = Random::new(seed);
+        let root = g.generate(&mut rng);
+        walk_edges(&root, 500_000, &|parent, child| {
+            assert_eq!(
+                discriminant(parent),
+                discriminant(child),
+                "variant changed while shrinking: {parent:?} -> {child:?}",
+            );
+            assert!(
+                small_size(child) < small_size(parent),
+                "not strictly simpler: {parent:?} -> {child:?}",
+            );
+        });
+    }
+}
+
+// --- Behavioural: every variant is reachable and minimises to its own zero ---
+//
+// Spec:     for an always-failing predicate, the shrunk counterexample is the
+//           all-minimum form of whichever variant was generated first; and
+//           ∀ variant, ∃ seed whose minimum is that variant's zero-form.
+// @quality: correctness
+// @type:    property
+//
+// This catches a cross-variant-shrinking regression without walking the tree:
+// if `one_of` ever collapsed toward the first/simplest variant, every seed
+// would minimise to `Dot` and the other three minima would never appear.
+
+#[test]
+fn always_failing_minimises_to_each_variant_zero() {
+    let minima = [
+        Shape::Dot,
+        Shape::Circle(0),
+        Shape::Rect { w: 0, h: 0 },
+        Shape::Line(0, 0),
+    ];
+    let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for seed in 0..300u64 {
+        let failure = Property::new()
+            .seed(seed)
+            .check(Shape::arbitrary(), |_s| false)
+            .unwrap_err();
+        let idx = minima
+            .iter()
+            .position(|m| m == &*failure.shrunk)
+            .unwrap_or_else(|| panic!("shrunk to a non-minimal value: {:?}", failure.shrunk));
+        seen.insert(idx);
+    }
+    assert_eq!(seen.len(), minima.len(), "not every variant minimum was reached: {seen:?}");
+}
+
+// --- Composition: an enum nested in a struct still obeys the contract --------
+//
+// Spec:     ∀ seed, minimising `HasShape` drives `tag` to 0 and `shape` to a
+//           zero-form variant — the enum minimises inside a composed struct.
+// @quality: correctness
+// @type:    property
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+struct HasShape {
+    tag: u32,
+    shape: Shape,
+}
+
+#[test]
+fn enum_minimises_when_nested_in_a_struct() {
+    let zero_forms = [
+        Shape::Dot,
+        Shape::Circle(0),
+        Shape::Rect { w: 0, h: 0 },
+        Shape::Line(0, 0),
+    ];
+    for seed in 0..100u64 {
+        let failure = Property::new()
+            .seed(seed)
+            .check(HasShape::arbitrary(), |_s| false)
+            .unwrap_err();
+        assert_eq!(failure.shrunk.tag, 0, "sibling field did not minimise: {:?}", failure.shrunk);
+        assert!(
+            zero_forms.contains(&failure.shrunk.shape),
+            "nested enum did not minimise: {:?}",
+            failure.shrunk,
+        );
+    }
+}
+
 #[test]
 fn generic_enum_is_arbitrary() {
     let mut rng = Random::new(4);
