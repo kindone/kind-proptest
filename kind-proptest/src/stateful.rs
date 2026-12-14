@@ -26,10 +26,26 @@
 //! their own preconditions (e.g. only pop a non-empty stack) so they stay
 //! meaningful when earlier actions are removed.
 //!
-//! cppproptest additionally regenerates middle actions from per-slot RNG
-//! bookmarks after a prefix is replayed; that state-aware phase is future work
-//! here (see `TODO.md`). The re-run-and-revalidate approach above is the same
-//! one Hypothesis / PropEr / proptest-state-machine use.
+//! # Why no bookmark replay
+//!
+//! cppproptest additionally regenerates each middle action from a per-slot RNG
+//! *bookmark* after replaying the (possibly-shrunk) prefix — its "PrefixParams"
+//! phase. It needs this because it does **not** remove middle actions: it only
+//! prunes a suffix, so it must re-derive middle actions to keep them valid.
+//!
+//! Porting that phase here was tried and **reverted**: it regresses minimisation
+//! under this crate's greedy, globally-deduplicating shrinker. Regenerating from
+//! the bookmark reproduces the slot's *original* (un-shrunk) action, whose shrink
+//! tree starts at the large original value and offers candidates no simpler than
+//! an already-minimised slot. The greedy search steps onto one; the strictly
+//! simpler value it came from is already in the "tried" set, so it is trapped one
+//! step short of the minimum. Because we *do* remove middle actions
+//! (membership-wise) and re-execute every candidate, we already reach valid,
+//! minimal sequences — the goal of PrefixParams — without the regression. The
+//! re-run-and-revalidate approach is the one Hypothesis / PropEr /
+//! proptest-state-machine use. (A sound bookmark replay would need to fire only
+//! for genuinely stale slots, which requires a state-equality signal this API
+//! deliberately does not demand.)
 //!
 //! # Example
 //!

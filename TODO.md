@@ -60,10 +60,22 @@
   if a concrete need appears.
 - Cross-check shrink trees against more cppproptest2 test cases.
 
+## Investigated, not adopted
+- State-aware bookmark replay (cppproptest's PrefixParams / phase 2b) for middle
+  actions: tried and reverted. cppproptest needs it because it only suffix-prunes
+  and never removes middle actions; here, membership-wise removal + re-run already
+  reaches valid minimal sequences. Regenerating a slot from its RNG bookmark
+  reproduces its *original* (un-shrunk) action, whose shrink tree overshoots an
+  already-minimised slot and traps the greedy, globally-deduplicating shrinker one
+  step short of the minimum (demonstrated: a state-dependent `set` sequence then
+  stops at `[push(1), push(0), set(0,0)]` instead of all-zeros). A sound version
+  would gate replay to genuinely-stale slots, needing a state-equality signal the
+  API deliberately avoids. See the "Why no bookmark replay" note in `stateful.rs`;
+  `tests/stateful.rs::state_dependent_set_bug_shrinks_to_minimum` proves the
+  state-dependent case shrinks correctly without it.
+
 ## Later
 - Stateful testing enhancements:
-  - state-aware bookmark replay (cppproptest phase 2b) so *middle* actions can be
-    regenerated for the replayed prefix, not just removed/param-shrunk
   - generate and shrink the initial state too (currently a fixed factory)
   - optional end-of-sequence `postcheck` hook (per-action asserts cover most of it)
 - Concurrency testing (`Arc`-based variant for `Send + Sync`): interleave action

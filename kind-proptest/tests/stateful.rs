@@ -194,3 +194,65 @@ fn overwrite_bug_shrinks_to_two_puts_same_key() {
     assert_ne!(v0, v1, "values should differ: {failure}");
     assert!(failure.message.contains("diverged after put"));
 }
+
+// ----- state-dependent action generation -----------------------------------
+//
+// `set(i, v)` is only offered when the list is non-empty, and its index range
+// `[0, len)` depends on the current length. Shrinking still reaches the true
+// minimum without any bookmark-replay machinery: member removal plus per-action
+// parameter shrinking (indices shrink toward 0, which stays in range) plus
+// re-execution of every candidate. Actions guard their own preconditions
+// (`i < len`), so they stay safe when earlier actions are removed.
+
+type List = Vec<u32>;
+
+fn list_actions() -> impl Fn(&List, &List) -> BoxGen<Action<List, List>> {
+    |sut, _m| {
+        let push = int_range(0u32, 100).map(|&v| {
+            Action::new(format!("push({v})"), move |s: &mut List, m: &mut List| {
+                s.push(v);
+                m.push(v);
+                assert_eq!(s, m, "list diverged after push");
+            })
+        });
+        if sut.is_empty() {
+            return push;
+        }
+        let len = sut.len();
+        let set = tuple((int_range(0usize, len - 1), int_range(0u32, 100))).map(move |&(i, v)| {
+            Action::new(format!("set({i},{v})"), move |s: &mut List, m: &mut List| {
+                if i < s.len() {
+                    s[i] = v;
+                    m[i] = v;
+                    // BUG: a non-last set also duplicates the element in the SUT
+                    if i + 1 < s.len() {
+                        s.push(v);
+                    }
+                }
+                assert_eq!(s, m, "list diverged after set");
+            })
+        });
+        one_of(vec![push, set])
+    }
+}
+
+// Feature:  a state-dependent generator still shrinks to a tight, *valid*
+//           minimum. The length-divergence bug needs a non-last set, which needs
+//           at least two prior pushes; values and the index all shrink to zero.
+// Spec:     minimal sequence is exactly [push(0), push(0), set(0,0)].
+// @type:    stateful  @quality: correctness (state-aware shrinking)
+#[test]
+fn state_dependent_set_bug_shrinks_to_minimum() {
+    let failure = stateful(List::new, |_| List::new(), list_actions())
+        .action_count(0, 25)
+        .seed(5)
+        .runs(800)
+        .check()
+        .unwrap_err();
+    assert_eq!(
+        failure.actions,
+        vec!["push(0)".to_string(), "push(0)".to_string(), "set(0,0)".to_string()],
+        "{failure}"
+    );
+    assert!(failure.message.contains("diverged after set"));
+}
