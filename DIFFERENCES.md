@@ -66,7 +66,17 @@ values are generated, not how they shrink.
   the primitives/containers, and the derive composes a struct's fields with
   `tuple(...).map(...)` — the same role `construct` played, generated at compile
   time (as the `arbitrary` / `proptest` crates do). Values shrink field-by-field
-  for free. (Enums, attributes and recursion handling are in progress.)
+  for free.
+- **Enums derive too.** Each variant becomes its own generator (`just` for a
+  fieldless variant, `tuple(...).map(ctor)` for data variants), and the variants
+  are combined with `one_of`. Every variant generator is wrapped in `lazy`, so a
+  self-referential enum does not recurse while `arbitrary()` is being *built* —
+  the recursion only unfolds at generation time, where the uniform choice is
+  sub-critical for the common single-recursive-field shape and terminates.
+  Shrinking stays *within* the chosen variant (fields minimise, but `one_of` does
+  not rewrite one variant into another); size-bounded recursion and cross-variant
+  shrinking are the next increment. (Field/variant attributes — custom generators,
+  variant weights, skip/bounds — are also still to come.)
 
 ## Stateful testing
 

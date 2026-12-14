@@ -26,6 +26,11 @@ let _special = floating_with::<f64>(0.1, 0.05, 0.05);
 #[derive(Debug, Clone, Arbitrary)]
 struct Rect { w: u8, h: u8, label: String }
 for_all(Rect::arbitrary(), |r| r.label.chars().count() <= 16);
+
+// enums work too: one generator per variant, picked uniformly
+#[derive(Debug, Clone, Arbitrary)]
+enum Shape { Dot, Circle(u8), Rect { w: u8, h: u8 } }
+for_all(Shape::arbitrary(), |_s| true);
 ```
 
 ## License

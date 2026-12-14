@@ -85,15 +85,17 @@
   generator) with built-in impls for primitives, `String`, `Option`/`Vec`/`Box`,
   the std sets/maps and tuples; and `#[derive(Arbitrary)]` for structs (named,
   tuple, unit, generic — composes fields with `tuple(...).map(...)`, so values
-  shrink field-by-field). Enums, field/variant attributes
-  (`#[proptest(gen = ...)]`, weights), and recursion handling are next. See
-  `tests/derive.rs`.
+  shrink field-by-field) and for enums (fieldless + data variants via
+  `one_of` over per-variant `lazy` generators; shrinks within the chosen
+  variant). Field/variant attributes (`#[proptest(gen = ...)]`, weights) and
+  size-bounded recursion are next. See `tests/derive.rs`.
 
 ## Later
-- Derive macro follow-ups: enums (`one_of_weighted` over variants), field/variant
-  attributes (custom generator, bounded range, variant weight, skip), recursion
-  handling (`lazy` + size budget) so self-referential types terminate, and
-  structs with more than 6 fields.
+- Derive macro follow-ups: field/variant attributes (custom generator, bounded
+  range, variant weight, skip/default, explicit bounds); size-bounded recursion
+  (depth budget biasing toward base-case variants) and cross-variant shrinking so
+  self-referential enums minimise their depth, not just their fields; and structs
+  or variants with more than 6 fields.
 - Stateful testing enhancements:
   - generate and shrink the initial state too (currently a fixed factory)
   - optional end-of-sequence `postcheck` hook (per-action asserts cover most of it)
@@ -101,7 +103,6 @@
   reliable reproduction (current repro is best-effort retries); linearizability
   check against a reference model (currently a `postcheck` invariant only);
   shrink the number of threads
-- Attribute/derive macros in `kind-proptest-macros`
 - `Rc` vs `Arc` for `Shrinkable`: staying `Rc` (single-threaded). Concurrency
   testing crosses only actions + state between threads, not the shrink tree, so
   `Shrinkable` does not need to be `Send`/`Sync`.

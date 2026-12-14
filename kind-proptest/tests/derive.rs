@@ -115,3 +115,100 @@ fn nested_struct_shrinks_inner_field() {
 fn derived_generator_usable_with_for_all() {
     for_all(Point::arbitrary(), |p| p.x.checked_mul(1).is_some() || true);
 }
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Arbitrary)]
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+enum Shape {
+    Dot,
+    Circle(u8),
+    Rect { w: u8, h: u8 },
+    Line(i32, i32),
+}
+
+#[derive(Debug, Clone, Arbitrary)]
+enum Holder<T> {
+    Empty,
+    One(T),
+    Two(T, T),
+}
+
+#[test]
+fn fieldless_enum_covers_all_variants() {
+    let mut rng = Random::new(1);
+    let g = Color::arbitrary();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..200 {
+        seen.insert(g.generate(&mut rng).value().clone());
+    }
+    assert_eq!(seen.len(), 3, "all three variants should appear: {seen:?}");
+}
+
+#[test]
+fn data_enum_generates_every_variant_shape() {
+    let mut rng = Random::new(2);
+    let g = Shape::arbitrary();
+    let (mut dot, mut circle, mut rect, mut line) = (false, false, false, false);
+    for _ in 0..400 {
+        match g.generate(&mut rng).value().clone() {
+            Shape::Dot => dot = true,
+            Shape::Circle(_) => circle = true,
+            Shape::Rect { .. } => rect = true,
+            Shape::Line(..) => line = true,
+        }
+    }
+    assert!(dot && circle && rect && line, "every variant should be produced");
+}
+
+#[test]
+fn enum_shrinks_within_the_chosen_variant() {
+    // Fails whenever a Circle's radius is >= 50. The failing variant is kept
+    // (one_of does not shrink across variants) but its field minimises to 50.
+    let failure = Property::new()
+        .seed(3)
+        .runs(2000)
+        .check(Shape::arbitrary(), |s| !matches!(s, Shape::Circle(r) if *r >= 50))
+        .unwrap_err();
+    assert_eq!(*failure.shrunk, Shape::Circle(50));
+}
+
+#[test]
+fn generic_enum_is_arbitrary() {
+    let mut rng = Random::new(4);
+    let g = <Holder<u8>>::arbitrary();
+    for _ in 0..100 {
+        match g.generate(&mut rng).value().clone() {
+            Holder::Empty => {}
+            Holder::One(_) => {}
+            Holder::Two(_, _) => {}
+        }
+    }
+    // nests through other Arbitrary containers
+    let _ = <Holder<Vec<bool>>>::arbitrary().generate(&mut rng);
+}
+
+#[test]
+fn recursive_enum_constructs_and_terminates() {
+    // A self-referential enum: `lazy` keeps `arbitrary()` from recursing while
+    // the generator is built, and the sub-critical uniform choice terminates.
+    #[derive(Debug, Clone, Arbitrary)]
+    #[allow(dead_code)] // fields are generated but not read by this test
+    enum List {
+        Nil,
+        Cons(u8, Box<List>),
+    }
+    let mut rng = Random::new(5);
+    let g = List::arbitrary();
+    for _ in 0..100 {
+        let _ = g.generate(&mut rng).value().clone();
+    }
+}
