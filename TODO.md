@@ -40,7 +40,13 @@
   combinator is needed
 - Distinct-generation budget differs from cppproptest (1024 attempts total there;
   here `max(1024, 16 * target)`) so dense sets can be filled
-- Edge-value bias for integers (check what cppproptest does first)
+- Edge-value bias for integers done (`generator::integral`): 30% of the time a
+  value is drawn from an edge set (range endpoints ±1, 0/±1/±2, and in-range
+  signed/unsigned extremes of every integer width) instead of uniformly.
+  cppproptest biases only on the full type range; here it applies to any range
+  (biasing to that range's own edges, where off-by-one bugs hide). Only the
+  generated distribution changes — shrink trees are unaffected. `char_range`
+  (and the string generators) inherit endpoint bias for free
 - Cross-check shrink trees against cppproptest2 test cases
 
 ## Later
