@@ -74,6 +74,22 @@ values are generated, not how they shrink.
   + re-run already reaches valid minimal sequences without it. See the
   "Why no bookmark replay" note in `src/stateful.rs`.
 
+## Concurrency testing
+
+- **Shared SUT is `Send + Sync`; actions take `&S`.** cppproptest passes a mutable
+  `ObjectType&` to every thread and relies on the structure being internally
+  synchronised (a data race otherwise). Rust forbids sharing `&mut` across
+  threads, so `CcAction` is `Fn(&S) + Send + Sync` and the SUT supplies its own
+  synchronisation (`Mutex`, atomics, lock-free). Only actions and state cross
+  threads; the shrink tree stays single-threaded, so `Shrinkable` need not change.
+- **Front + rear execution with a start barrier and best-effort retries.** A
+  sequential front sets up shared state, then `threads` rear sequences run on
+  worker threads released together from a `Barrier`. Each case is executed
+  `retries` times because an interleaving bug is probabilistic; shrinking is
+  therefore best-effort. A final `postcheck(&S)` validates consistency.
+- **State-independent action generation** (the live concurrent state is racing),
+  versus cppproptest's state-threaded rear generation against simulated copies.
+
 ## Implementation
 
 - **`Shrinkable` is `Rc`-based and single-threaded.** cppproptest uses

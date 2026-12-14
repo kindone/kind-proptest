@@ -13,6 +13,7 @@
 //! let _special = floating_with::<f64>(0.1, 0.05, 0.05);
 //! ```
 
+pub mod concurrent;
 pub mod gen;
 pub mod generator;
 pub mod property;
@@ -40,5 +41,6 @@ pub mod prelude {
     pub use crate::property::{for_all, Property, PropertyFailure, PropertyResult};
     pub use crate::random::Random;
     pub use crate::shrinkable::Shrinkable;
+    pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};
     pub use crate::stateful::{stateful, Action, StatefulFailure, StatefulProperty};
 }
