@@ -45,6 +45,34 @@ fn walk<T: Clone + PartialEq + Debug + 'static>(
     out
 }
 
+/// Like [`walk`], but explores each distinct value's subtree only once and
+/// returns the set of reachable values. Element-wise shrink trees reach each
+/// value along many paths, so a full preorder walk is exponential; reachability
+/// only cares about the distinct values, and every edge's `step` is still
+/// checked. Used where the tree is large.
+fn walk_distinct<T: Clone + Ord + Debug + 'static>(
+    root: &Shrinkable<T>,
+    step: &dyn Fn(&T, &T) -> bool,
+) -> BTreeSet<T> {
+    fn go<T: Clone + Ord + Debug + 'static>(
+        node: &Shrinkable<T>,
+        step: &dyn Fn(&T, &T) -> bool,
+        seen: &mut BTreeSet<T>,
+    ) {
+        assert!(seen.len() < NODE_BUDGET, "shrink tree exceeds node budget");
+        for child in node.shrinks() {
+            assert!(step(node.value(), child.value()), "not simpler: {:?} -> {:?}", node.value(), child.value());
+            if seen.insert(child.value().clone()) {
+                go(&child, step, seen);
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    seen.insert(root.value().clone());
+    go(root, step, &mut seen);
+    seen
+}
+
 /// `child` is `parent` with members removed and/or values lowered (towards 0).
 fn dominated(child: &[u8], parent: &[u8]) -> bool {
     let mut rest = parent.iter();
@@ -131,8 +159,7 @@ fn list_removal_tree_holds_each_subsequence_exactly_once() {
 #[test]
 fn list_tree_reaches_exactly_the_valid_simplifications() {
     Property::new().seed(2).runs(60).run(list_and_min(3, 3), |(v, min)| {
-        let seen: BTreeSet<Vec<u8>> =
-            walk(&list_tree(v, *min, true), &strictly_simpler_list).into_iter().collect();
+        let seen = walk_distinct(&list_tree(v, *min, true), &strictly_simpler_list);
         assert_eq!(seen, all_simplifications(v, *min));
     });
 }
@@ -240,7 +267,7 @@ fn map_tree_is_bounded_and_reaches_submaps_and_smaller_values() {
     Property::new().seed(6).runs(60).run(seed_and_min(), |(seed, min)| {
         let tree = map_tree(*seed, *min);
         let root = tree.value().clone();
-        let seen: BTreeSet<Map> = walk(&tree, &any_step).into_iter().collect();
+        let seen: BTreeSet<Map> = walk_distinct(&tree, &any_step);
 
         assert!(seen.iter().all(|m| m.len() >= *min && m.len() <= root.len()));
         let entries: Vec<(u8, u8)> = root.clone().into_iter().collect();
@@ -260,7 +287,7 @@ fn map_tree_is_bounded_and_reaches_submaps_and_smaller_values() {
 #[test]
 fn map_tree_always_progresses() {
     Property::new().seed(6).runs(60).run(seed_and_min(), |(seed, min)| {
-        walk(&map_tree(*seed, *min), &simpler_map);
+        walk_distinct(&map_tree(*seed, *min), &simpler_map);
     });
 }
 
@@ -374,4 +401,33 @@ fn shrunk_nested_list_is_minimal() {
             assert!(f.shrunk.iter().flatten().all(|x| *x == 0), "{:?}", f.shrunk);
         }
     }
+}
+
+/// A long list of large values. Whole-list lockstep shrinking must drive every
+/// element to its minimum without exhausting the shrink-step budget — the
+/// one-element-at-a-time sweep left such lists only partly shrunk.
+#[test]
+fn long_list_of_large_values_shrinks_fully_within_budget() {
+    let n = 200;
+    // Fixed length (min == max): no removals, so only element-wise shrinking
+    // can minimise the counterexample.
+    let gen = vec_of(int_range(0u32, 1_000_000), n, n);
+    let failure = Property::new()
+        .seed(123)
+        .check(gen, |v| v.iter().all(|&x| x == 0))
+        .expect_err("a random length-200 list is not all zeros");
+    let shrunk: &Vec<u32> = &failure.shrunk;
+    assert_eq!(shrunk.len(), n, "length is fixed at {n}");
+    // Minimal failing value: exactly one element is 1, the rest 0.
+    assert_eq!(
+        shrunk.iter().filter(|&&x| x != 0).count(),
+        1,
+        "not minimal: {shrunk:?}"
+    );
+    assert_eq!(shrunk.iter().copied().max().unwrap(), 1, "the one nonzero is 1");
+    assert!(
+        failure.shrink_steps < 100_000,
+        "exhausted the shrink-step budget: {} steps",
+        failure.shrink_steps
+    );
 }

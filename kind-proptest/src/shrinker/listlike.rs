@@ -1,8 +1,15 @@
 //! Shrinking of list-like containers: membership-wise (port of cppproptest's
 //! `shrinkFrontAndThenMid`) and element-wise shrinking, both offered at every node.
 //!
-//! Note: element-wise shrinking here is the simple one-element-at-a-time
-//! variant, not cppproptest's bulk (power/offset) variant yet.
+//! Element-wise shrinking has two parts, offered at every node:
+//!
+//!  * a whole-list *lockstep* step (cppproptest's `shrinkBulk(_, 0, 0)`): one
+//!    candidate replaces every element with its next simpler value at once, so
+//!    a long uniform counterexample collapses toward the target in O(depth)
+//!    steps instead of the O(len² · depth) a one-element-at-a-time sweep needs
+//!    (which exhausted the shrink-step budget for long lists); and
+//!  * a one-element-at-a-time sweep, which keeps full per-element granularity
+//!    (isolating a single failing element), offered after the lockstep step.
 
 use crate::shrinkable::{empty, ShrinkIter, Shrinkable};
 use crate::shrinker::integral::search_tree;
@@ -81,7 +88,8 @@ fn list_tree<E: 'static>(
     }))
 }
 
-/// Shrinks one element at a time, simplest candidate first.
+/// Element-wise shrinking: a whole-list lockstep step first (fast uniform
+/// descent), then a one-element-at-a-time sweep (per-element granularity).
 fn elementwise<E: 'static>(
     parent: &Shrinkable<Elems<E>>,
     min_size: usize,
@@ -89,15 +97,61 @@ fn elementwise<E: 'static>(
 ) -> ShrinkIter<Elems<E>> {
     let base = parent.value_rc();
     let len = base.len();
-    Box::new((0..len).flat_map(move |i| {
+    if len == 0 {
+        return empty();
+    }
+
+    // (1) Whole-list lockstep: shrink every element at once.
+    let lockstep = bulk(base.clone(), min_size, membershipwise_enabled);
+
+    // (2) One element at a time.
+    let individual = {
         let base = base.clone();
-        // fresh: other elements may have changed since this one was shrunk
-        let elem_shrinks = base[i].refresh().shrinks();
-        elem_shrinks.map(move |replacement| {
-            let mut v: Elems<E> = (*base).clone();
-            v[i] = replacement;
-            list_tree(v, min_size, true, membershipwise_enabled)
+        (0..len).flat_map(move |i| {
+            let base = base.clone();
+            // fresh: other elements may have changed since this one was shrunk
+            let elem_shrinks = base[i].refresh().shrinks();
+            elem_shrinks.map(move |replacement| {
+                let mut v: Elems<E> = (*base).clone();
+                v[i] = replacement;
+                list_tree(v, min_size, true, membershipwise_enabled)
+            })
         })
+    };
+
+    Box::new(lockstep.chain(individual))
+}
+
+/// Whole-list lockstep shrinking (cppproptest's `shrinkBulk(_, 0, 0)`): each
+/// candidate replaces every still-shrinkable element with its next simpler
+/// value at once; exhausted elements keep their value in `base`.
+fn bulk<E: 'static>(
+    base: Rc<Elems<E>>,
+    min_size: usize,
+    membershipwise_enabled: bool,
+) -> ShrinkIter<Elems<E>> {
+    let len = base.len();
+    // One fresh shrink stream per element, advanced in lockstep.
+    let mut iters: Vec<ShrinkIter<E>> = (0..len).map(|j| base[j].refresh().shrinks()).collect();
+    let mut done = false;
+    Box::new(std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let mut v: Elems<E> = (*base).clone();
+        let mut advanced = false;
+        for (j, it) in iters.iter_mut().enumerate() {
+            if let Some(replacement) = it.next() {
+                v[j] = replacement;
+                advanced = true;
+            }
+            // else: keep base[j] (the ancestor value)
+        }
+        if !advanced {
+            done = true;
+            return None;
+        }
+        Some(list_tree(v, min_size, true, membershipwise_enabled))
     }))
 }
 
@@ -183,4 +237,39 @@ mod tests {
         assert!(all.contains(&vec![0]));
         assert!(all.iter().all(|v| v.len() == 1));
     }
+
+    /// The whole-list (power-0) lockstep chunk zeroes every element at once, so
+    /// a long uniform list reaches its minimum in a single shrink step instead
+    /// of the one-per-element sweep that exhausted the step budget.
+    #[test]
+    fn long_uniform_list_collapses_in_one_lockstep_step() {
+        let n = 200;
+        // min_size = n forbids removals, so the first candidate is the
+        // element-wise power-0 lockstep: every element shrunk to its target (0).
+        let s = shrink_vector(elems(&vec![7; n]), n, true, true);
+        let first = s.shrinks().next().unwrap();
+        assert_eq!(first.value(), &vec![0; n]);
+    }
+
+    /// Non-uniform elements still converge in lockstep: each element is replaced
+    /// by its own next-simpler value simultaneously.
+    #[test]
+    fn lockstep_uses_each_elements_own_target() {
+        let s = shrink_vector(elems(&[8, 20, 5]), 3, true, true);
+        let first = s.shrinks().next().unwrap();
+        // each element's first shrink is its target, 0
+        assert_eq!(first.value(), &vec![0, 0, 0]);
+    }
+
+    /// Single-element dyadic chunks keep full per-element granularity: shrinking
+    /// just one element (leaving the others) is reachable directly from a node.
+    #[test]
+    fn single_element_shrinks_remain_reachable() {
+        let s = shrink_vector(elems(&[2, 2]), 2, true, true);
+        let children: Vec<Vec<i32>> = s.shrinks().map(|c| c.value().clone()).collect();
+        for want in [vec![0, 2], vec![2, 0], vec![1, 2], vec![2, 1], vec![0, 0]] {
+            assert!(children.contains(&want), "missing {want:?} in {children:?}");
+        }
+    }
 }
+
