@@ -85,17 +85,18 @@
   generator) with built-in impls for primitives, `String`, `Option`/`Vec`/`Box`,
   the std sets/maps and tuples; and `#[derive(Arbitrary)]` for structs (named,
   tuple, unit, generic — composes fields with `tuple(...).map(...)`, so values
-  shrink field-by-field) and for enums (fieldless + data variants via
-  `one_of` over per-variant `lazy` generators; shrinks within the chosen
-  variant). Field/variant attributes (`#[proptest(gen = ...)]`, weights) and
-  size-bounded recursion are next. See `tests/derive.rs`.
+  shrink field-by-field) and for enums (fieldless + data variants). A
+  non-recursive enum uses `one_of` (shrinks within the chosen variant); a
+  recursive enum (a field mentions the type) is split into base/recursive cases
+  and built with the `recursive` combinator — depth-bounded generation so it
+  terminates, and collapse-to-base shrinking. Field/variant attributes
+  (`#[proptest(gen = ...)]`, weights) are next. See `tests/derive.rs`.
 
 ## Later
 - Derive macro follow-ups: field/variant attributes (custom generator, bounded
-  range, variant weight, skip/default, explicit bounds); size-bounded recursion
-  (depth budget biasing toward base-case variants) and cross-variant shrinking so
-  self-referential enums minimise their depth, not just their fields; and structs
-  or variants with more than 6 fields.
+  range, variant weight, skip/default, explicit bounds); a true size *budget*
+  (not just a depth limit) so branch-heavy recursive variants such as
+  `Vec<Self>` stay small; and structs or variants with more than 6 fields.
 - Stateful testing enhancements:
   - generate and shrink the initial state too (currently a fixed factory)
   - optional end-of-sequence `postcheck` hook (per-action asserts cover most of it)

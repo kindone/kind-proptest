@@ -68,15 +68,23 @@ values are generated, not how they shrink.
   time (as the `arbitrary` / `proptest` crates do). Values shrink field-by-field
   for free.
 - **Enums derive too.** Each variant becomes its own generator (`just` for a
-  fieldless variant, `tuple(...).map(ctor)` for data variants), and the variants
-  are combined with `one_of`. Every variant generator is wrapped in `lazy`, so a
-  self-referential enum does not recurse while `arbitrary()` is being *built* —
-  the recursion only unfolds at generation time, where the uniform choice is
-  sub-critical for the common single-recursive-field shape and terminates.
-  Shrinking stays *within* the chosen variant (fields minimise, but `one_of` does
-  not rewrite one variant into another); size-bounded recursion and cross-variant
-  shrinking are the next increment. (Field/variant attributes — custom generators,
-  variant weights, skip/bounds — are also still to come.)
+  fieldless variant, `tuple(...).map(ctor)` for data variants). A non-recursive
+  enum combines its variants with `one_of`: uniform choice, and shrinking stays
+  *within* the chosen variant (fields minimise, but one variant is never
+  rewritten into another).
+- **Recursive enums are depth-bounded and collapse when shrinking.** A variant
+  whose field mentions the enum (e.g. `Cons(u8, Box<Self>)`) is detected
+  syntactically; such variants are split from the base cases and the generator
+  is built with a new `recursive(base, rec)` combinator. Generation carries a
+  thread-local nesting depth and stops choosing recursive variants past
+  `RECURSION_LIMIT`, so every value is finite — cppproptest instead leans on a
+  hand-written `size`/base-case in the `Arbitrary` specialisation. Shrinking
+  prepends the base cases as the first (simplest) candidates, so a deep value
+  collapses toward a base case before its fields are touched — giving
+  cross-variant shrinking that plain `one_of` does not. A recursive enum with no
+  base case is a compile error. (Field/variant attributes — custom generators,
+  variant weights, skip/bounds — are still to come, as is a true size budget for
+  branch-heavy recursive variants such as `Vec<Self>`.)
 
 ## Stateful testing
 

@@ -6,11 +6,15 @@
 //!  * **structs** — generate each field with its own `Arbitrary` generator and
 //!    compose them with `tuple(...).map(...)` (so the value shrinks field by
 //!    field);
-//!  * **enums** — one generator per variant, combined with `one_of`. Each
-//!    variant generator is wrapped in `lazy` so a *recursive* enum does not
-//!    recurse forever while the generator is being built (robust size-bounded
-//!    recursion is still to come; a branch-heavy recursive enum may generate
-//!    large or, in the worst case, non-terminating values for now).
+//!  * **enums** — one generator per variant. A *non-recursive* enum combines
+//!    its variants with `one_of` (uniform choice, shrinks within the chosen
+//!    variant). A *recursive* enum — one with a variant whose field mentions
+//!    the type — is split into non-recursive base cases and recursive cases and
+//!    built with `recursive`: generation is depth-bounded (so it always
+//!    terminates) and shrinking can collapse a value toward a base case. A
+//!    recursive enum needs at least one base case, else it is a compile error.
+//!    (A branch-heavy recursive variant such as `Vec<Self>` can still generate
+//!    large values up to the depth limit.)
 //!
 //! Generated code refers to the support crate as `::kind_proptest`, so the
 //! crate must be in scope under that name.
@@ -37,7 +41,11 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
             if e.variants.is_empty() {
                 return err(&name, "derive(Arbitrary) cannot generate a value for an empty enum");
             }
-            let mut variant_gens = Vec::new();
+            // Split variants by whether any field refers back to the enum. A
+            // recursive enum is built with `recursive` (depth-bounded generation
+            // + collapse-to-base shrinking); a plain one with `one_of`.
+            let mut base = Vec::new();
+            let mut rec = Vec::new();
             for v in &e.variants {
                 if let Some(e) = too_many_fields(&v.ident, &v.fields) {
                     return e;
@@ -45,12 +53,31 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
                 let vident = &v.ident;
                 let ctor = quote! { #name::#vident };
                 let g = fields_gen(&ctor, &v.fields);
-                // `lazy` defers building each variant's generator to generation
-                // time, so a self-referential variant does not recurse during
-                // construction of `arbitrary()`.
-                variant_gens.push(quote! { ::kind_proptest::gen::lazy(|| #g) });
+                if variant_is_recursive(v, &name) {
+                    // `lazy` defers building the self-referential generator to
+                    // generation time, so construction of `arbitrary()` does
+                    // not recurse forever.
+                    rec.push(quote! { ::kind_proptest::gen::lazy(|| #g) });
+                } else {
+                    base.push(g);
+                }
             }
-            quote! { ::kind_proptest::gen::one_of(::std::vec![ #(#variant_gens),* ]) }
+            if rec.is_empty() {
+                quote! { ::kind_proptest::gen::one_of(::std::vec![ #(#base),* ]) }
+            } else if base.is_empty() {
+                return err(
+                    &name,
+                    "derive(Arbitrary) cannot generate a recursive enum with no base \
+                     (non-recursive) variant: generation would never terminate",
+                );
+            } else {
+                quote! {
+                    ::kind_proptest::gen::recursive(
+                        ::std::vec![ #(#base),* ],
+                        ::std::vec![ #(#rec),* ],
+                    )
+                }
+            }
         }
         Data::Union(_) => return err(&name, "derive(Arbitrary) does not support unions"),
     };
@@ -136,6 +163,28 @@ fn build_ctor(ctor: &TokenStream2, fields: &Fields, vals: &[TokenStream2]) -> To
         Fields::Unnamed(_) => quote! { #ctor ( #( #vals ),* ) },
         Fields::Unit => quote! { #ctor },
     }
+}
+
+/// Whether any field of `variant` refers back to the enum named `name`
+/// (directly or through a wrapper like `Box<_>` / `Vec<_>`). A syntactic,
+/// whole-identifier scan of each field type's tokens — enough to tell a
+/// self-referential variant (needs lazy + depth-bounded generation) from a
+/// base case.
+fn variant_is_recursive(variant: &syn::Variant, name: &Ident) -> bool {
+    variant.fields.iter().any(|f| type_mentions(&f.ty, name))
+}
+
+fn type_mentions(ty: &Type, name: &Ident) -> bool {
+    tokens_mention(quote! { #ty }, name)
+}
+
+fn tokens_mention(ts: TokenStream2, name: &Ident) -> bool {
+    use proc_macro2::TokenTree;
+    ts.into_iter().any(|tt| match tt {
+        TokenTree::Ident(id) => &id == name,
+        TokenTree::Group(g) => tokens_mention(g.stream(), name),
+        _ => false,
+    })
 }
 
 fn err(at: &Ident, msg: &str) -> TokenStream {

@@ -31,6 +31,12 @@ for_all(Rect::arbitrary(), |r| r.label.chars().count() <= 16);
 #[derive(Debug, Clone, Arbitrary)]
 enum Shape { Dot, Circle(u8), Rect { w: u8, h: u8 } }
 for_all(Shape::arbitrary(), |_s| true);
+
+// recursive enums are depth-bounded when generating and collapse toward the
+// base case when shrinking
+#[derive(Debug, Clone, Arbitrary)]
+enum Tree { Leaf(u8), Node(Box<Tree>, Box<Tree>) }
+for_all(Tree::arbitrary(), |_t| true);
 ```
 
 ## License

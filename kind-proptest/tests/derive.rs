@@ -347,7 +347,7 @@ fn generic_enum_is_arbitrary() {
 #[test]
 fn recursive_enum_constructs_and_terminates() {
     // A self-referential enum: `lazy` keeps `arbitrary()` from recursing while
-    // the generator is built, and the sub-critical uniform choice terminates.
+    // the generator is built, and depth-bounded selection terminates.
     #[derive(Debug, Clone, Arbitrary)]
     #[allow(dead_code)] // fields are generated but not read by this test
     enum List {
@@ -358,5 +358,102 @@ fn recursive_enum_constructs_and_terminates() {
     let g = List::arbitrary();
     for _ in 0..100 {
         let _ = g.generate(&mut rng).value().clone();
+    }
+}
+
+// --- Recursion: depth-bounded generation + collapse-to-base shrinking -------
+//
+// `Chain` is recognised as recursive (a field mentions the type), so the macro
+// routes it through `recursive`: a non-recursive `End` base case plus a `Link`
+// recursive case.
+
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
+enum Chain {
+    End,
+    Link(u8, Box<Chain>),
+}
+
+fn chain_len(c: &Chain) -> usize {
+    match c {
+        Chain::End => 0,
+        Chain::Link(_, tail) => 1 + chain_len(tail),
+    }
+}
+
+fn chain_all_zero(c: &Chain) -> bool {
+    match c {
+        Chain::End => true,
+        Chain::Link(x, tail) => *x == 0 && chain_all_zero(tail),
+    }
+}
+
+#[test]
+fn branch_heavy_recursive_enum_terminates() {
+    // Two recursive fields per node: still bounded by the depth limit (so at
+    // most ~2^RECURSION_LIMIT leaves), never diverging.
+    #[derive(Debug, Clone, Arbitrary)]
+    #[allow(dead_code)]
+    enum Tree {
+        Leaf(u8),
+        Node(Box<Tree>, Box<Tree>),
+    }
+    fn leaves(t: &Tree) -> usize {
+        match t {
+            Tree::Leaf(_) => 1,
+            Tree::Node(l, r) => leaves(l) + leaves(r),
+        }
+    }
+    let g = Tree::arbitrary();
+    for seed in 0..500u64 {
+        let mut rng = Random::new(seed);
+        let n = leaves(g.generate(&mut rng).value());
+        assert!(n <= 1 << RECURSION_LIMIT, "tree too large: {n} leaves");
+    }
+}
+
+#[test]
+fn recursive_generation_is_depth_bounded() {
+    // Spec: ∀ seed, generation terminates and nests at most RECURSION_LIMIT
+    // deep — so a self-referential type never diverges or overflows the stack.
+    let g = Chain::arbitrary();
+    let mut saw_recursion = false;
+    for seed in 0..1000u64 {
+        let mut rng = Random::new(seed);
+        let len = chain_len(g.generate(&mut rng).value());
+        assert!(len <= RECURSION_LIMIT, "generated chain too deep: {len}");
+        saw_recursion |= len > 0;
+    }
+    assert!(saw_recursion, "recursive variant was never generated");
+}
+
+#[test]
+fn recursive_enum_collapses_to_the_shortest_counterexample() {
+    // Spec: a property failing on any non-base value minimises to the smallest
+    // recursive value — the base case is offered as the first shrink, so the
+    // structure collapses toward it instead of only shrinking its fields.
+    for seed in 0..50u64 {
+        let failure = Property::new()
+            .seed(seed)
+            .check(Chain::arbitrary(), |c| matches!(c, Chain::End))
+            .unwrap_err();
+        assert_eq!(
+            *failure.shrunk,
+            Chain::Link(0, Box::new(Chain::End)),
+            "did not collapse to the minimal link (seed {seed})",
+        );
+    }
+}
+
+#[test]
+fn recursive_enum_minimises_length_and_values() {
+    // Spec: when the minimal counterexample has length 2, shrinking drives both
+    // the structure (down to exactly two links) and every field (to zero).
+    for seed in 0..50u64 {
+        let failure = Property::new()
+            .seed(seed)
+            .check(Chain::arbitrary(), |c| chain_len(c) < 2)
+            .unwrap_err();
+        assert_eq!(chain_len(&failure.shrunk), 2, "length not minimal (seed {seed}): {:?}", failure.shrunk);
+        assert!(chain_all_zero(&failure.shrunk), "fields not minimal (seed {seed}): {:?}", failure.shrunk);
     }
 }

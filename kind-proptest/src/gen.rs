@@ -155,6 +155,69 @@ pub fn lazy<T: 'static>(make: impl Fn() -> BoxGen<T> + 'static) -> BoxGen<T> {
     BoxGen::from_fn(move |rng| make().generate(rng))
 }
 
+/// Maximum nesting depth a [`recursive`] generator will build before it stops
+/// choosing recursive variants. Bounds generation of self-referential types.
+pub const RECURSION_LIMIT: usize = 4;
+
+thread_local! {
+    /// Current nesting depth across all `recursive` generators on this thread.
+    /// A single shared counter also bounds mutual recursion between types.
+    static RECURSION_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Builds a generator for a self-referential type (as `#[derive(Arbitrary)]`
+/// does for a recursive enum). `base` generators do not refer back to the type;
+/// `rec` generators do and must be wrapped in [`lazy`] so construction does not
+/// recurse forever.
+///
+/// *Generation* is depth-bounded: while the nesting depth is under
+/// [`RECURSION_LIMIT`] a recursive alternative may be chosen (bumping the
+/// depth around its fields), and once the limit is reached only base cases are
+/// produced, so every value is finite.
+///
+/// *Shrinking* can collapse across variants: a value from a recursive
+/// alternative offers the base cases as its first (simplest) shrink candidates,
+/// so a deep structure minimises toward a base case before its fields are
+/// touched. Panics if `base` is empty (a recursive type with no base case can
+/// never terminate).
+pub fn recursive<T: Clone + 'static>(base: Vec<BoxGen<T>>, rec: Vec<BoxGen<T>>) -> BoxGen<T> {
+    assert!(
+        !base.is_empty(),
+        "recursive requires at least one base (non-recursive) case to terminate"
+    );
+    BoxGen::from_fn(move |rng| {
+        let depth = RECURSION_DEPTH.with(|d| d.get());
+        let allow_rec = !rec.is_empty() && depth < RECURSION_LIMIT;
+        let total = base.len() + if allow_rec { rec.len() } else { 0 };
+        let i = rng.size(0, total);
+        if i < base.len() {
+            base[i].generate(rng)
+        } else {
+            RECURSION_DEPTH.with(|d| d.set(depth + 1));
+            let shr = rec[i - base.len()].generate(rng);
+            RECURSION_DEPTH.with(|d| d.set(depth));
+            prepend_base_shrinks(shr, base.clone(), rng.next_u64())
+        }
+    })
+}
+
+/// Returns `shr` with the base cases prepended to its shrink stream, so the
+/// greedy shrinker tries collapsing to a base case first. Base candidates are
+/// generated from a fixed `seed`, so shrinking stays reproducible.
+fn prepend_base_shrinks<T: Clone + 'static>(
+    shr: Shrinkable<T>,
+    base: Vec<BoxGen<T>>,
+    seed: u64,
+) -> Shrinkable<T> {
+    let value = shr.value().clone();
+    Shrinkable::with_shrinks(value, move || {
+        let mut rng = Random::new(seed);
+        let base_first: Vec<Shrinkable<T>> = base.iter().map(|g| g.generate(&mut rng)).collect();
+        let original = shr.clone();
+        Box::new(base_first.into_iter().chain(original.shrinks()))
+    })
+}
+
 pub(crate) fn zip_shrinkable<A: Clone + 'static, B: Clone + 'static>(
     a: &Shrinkable<A>,
     b: &Shrinkable<B>,
