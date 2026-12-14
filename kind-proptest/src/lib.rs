@@ -22,9 +22,8 @@ pub mod shrinker;
 
 pub mod prelude {
     pub use crate::gen::{
-        chain, derive, element_of, just, one_of, one_of_weighted, rest, tuple, weighted, zip,
-        BoxGen, Gen,
-        TupleGen, Weighted,
+        chain, derive, element_of, element_of_weighted, just, lazy, one_of, one_of_weighted, rest,
+        tuple, weighted, zip, BoxGen, Gen, TupleGen, Weighted,
     };
     pub use crate::generator::boolean::{bool_with, boolean};
     pub use crate::generator::floating::{floating, floating_with};

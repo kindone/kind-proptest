@@ -30,8 +30,9 @@
   (`PropertyFailure::shrink_stopped_at_budget`); simplest-first ordering means an
   early stop only skips the least valuable near-original refinements
 - Byte/CESU-8/UTF-16 string types, if wanted in Rust
-- `aggregate`/`accumulate`/`lazy`/`construct`
-- Weighted `element_of`
+- `aggregate`/`accumulate` (sequence combinators). `lazy` done (recursive
+  generators); `construct` is just `tuple(...).map(ctor)` in Rust (no variadic
+  constructor), so no separate combinator is needed
 - Distinct-generation budget differs from cppproptest (1024 attempts total there;
   here `max(1024, 16 * target)`) so dense sets can be filled
 - Edge-value bias for integers (check what cppproptest does first)

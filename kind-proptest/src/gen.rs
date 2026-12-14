@@ -1,7 +1,7 @@
 //! The `Gen` trait and its combinators.
 
 use crate::random::Random;
-use crate::shrinkable::{lazy, ShrinkIter, Shrinkable};
+use crate::shrinkable::{lazy as lazy_stream, ShrinkIter, Shrinkable};
 use std::rc::Rc;
 
 /// A generator of shrinkable values.
@@ -116,6 +116,45 @@ pub fn element_of<T: Clone + 'static>(items: Vec<T>) -> BoxGen<T> {
     })
 }
 
+/// Picks one of the values with the given relative weights; shrinks towards
+/// earlier (lower-index) elements, exactly like [`element_of`]. Weights affect
+/// only which element is generated, not shrinking. Weights must be non-negative
+/// and not all zero.
+pub fn element_of_weighted<T: Clone + 'static>(items: Vec<(T, f64)>) -> BoxGen<T> {
+    assert!(!items.is_empty(), "element_of_weighted requires at least one element");
+    assert!(items.iter().all(|(_, w)| *w >= 0.0), "weights must be non-negative");
+    let total: f64 = items.iter().map(|(_, w)| *w).sum();
+    assert!(total > 0.0, "element_of_weighted: all weights are zero");
+    let values: Rc<Vec<T>> = Rc::new(items.iter().map(|(v, _)| v.clone()).collect());
+    let weights: Rc<Vec<f64>> = Rc::new(items.iter().map(|(_, w)| *w).collect());
+    BoxGen::from_fn(move |rng| {
+        let mut r = rng.next_f64() * total;
+        let mut chosen = weights.len() - 1;
+        for (i, w) in weights.iter().enumerate() {
+            if r < *w {
+                chosen = i;
+                break;
+            }
+            r -= w;
+        }
+        // never settle on a zero-weight element through tail rounding
+        while weights[chosen] == 0.0 {
+            chosen -= 1;
+        }
+        let values = values.clone();
+        crate::shrinker::integral::shrink_towards(chosen as i128, 0)
+            .map(move |idx| values[*idx as usize].clone())
+    })
+}
+
+/// Defers building a generator until generation time, so a generator can refer
+/// to itself. Wrap the self-reference in `lazy(|| ...)` to break the otherwise
+/// infinite construction of a recursive generator; combine with a size- or
+/// depth-limiting [`one_of_weighted`] base case to keep it finite.
+pub fn lazy<T: 'static>(make: impl Fn() -> BoxGen<T> + 'static) -> BoxGen<T> {
+    BoxGen::from_fn(move |rng| make().generate(rng))
+}
+
 pub(crate) fn zip_shrinkable<A: Clone + 'static, B: Clone + 'static>(
     a: &Shrinkable<A>,
     b: &Shrinkable<B>,
@@ -128,7 +167,7 @@ pub(crate) fn zip_shrinkable<A: Clone + 'static, B: Clone + 'static>(
             let b = b2.clone();
             move |sa| zip_shrinkable(&sa, &b)
         });
-        Box::new(first.chain(lazy(move || {
+        Box::new(first.chain(lazy_stream(move || {
             let a = a3.clone();
             Box::new(b3.refresh().shrinks().map(move |sb| zip_shrinkable(&a, &sb)))
         })))
@@ -358,6 +397,57 @@ mod tests {
     use crate::generator::integral::int_range;
     use crate::generator::vector::vec_of;
     use crate::property::Property;
+
+    #[test]
+    fn element_of_weighted_biases_generation_but_shrinks_to_earliest() {
+        let g = element_of_weighted(vec![('a', 1.0), ('b', 1.0), ('c', 98.0)]);
+        let mut rng = Random::new(3);
+        let mut counts = [0usize; 3];
+        let mut saw_c_shrink = false;
+        for _ in 0..1000 {
+            let s = g.generate(&mut rng);
+            let idx = match *s.value() {
+                'a' => 0,
+                'b' => 1,
+                'c' => 2,
+                _ => unreachable!(),
+            };
+            counts[idx] += 1;
+            if *s.value() == 'c' {
+                // shrinks toward index 0, i.e. the earliest element 'a'
+                assert_eq!(*s.shrinks().next().unwrap().value(), 'a');
+                saw_c_shrink = true;
+            }
+        }
+        assert!(counts[2] > counts[0] + counts[1], "'c' should dominate: {counts:?}");
+        assert!(saw_c_shrink, "should have generated 'c' at least once");
+    }
+
+    #[test]
+    fn lazy_defers_but_is_otherwise_transparent() {
+        let eager = *int_range(0i32, 10).generate(&mut Random::new(42)).value();
+        let deferred = *lazy(|| int_range(0i32, 10)).generate(&mut Random::new(42)).value();
+        assert_eq!(eager, deferred);
+    }
+
+    #[test]
+    fn lazy_supports_unbounded_recursive_generators() {
+        // Counts how many times the recursive branch was taken. Without `lazy`
+        // this would recurse forever at construction time; `lazy` defers it, and
+        // the weighted base case makes generation terminate with probability 1.
+        fn depth_gen() -> BoxGen<u32> {
+            one_of_weighted(vec![
+                weighted(just(0u32), 0.8),
+                rest(lazy(depth_gen).map(|n| n + 1)),
+            ])
+        }
+        let mut rng = Random::new(1);
+        let mut max_depth = 0;
+        for _ in 0..500 {
+            max_depth = max_depth.max(*depth_gen().generate(&mut rng).value());
+        }
+        assert!(max_depth >= 1, "the recursive branch should sometimes be taken");
+    }
 
     #[test]
     fn map_filter_just() {
