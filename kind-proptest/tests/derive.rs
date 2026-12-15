@@ -11,7 +11,7 @@ struct Point {
 #[derive(Debug, Clone, Arbitrary)]
 struct Pair(u8, u8);
 
-#[derive(Debug, Clone, Arbitrary)]
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
 struct Unit;
 
 #[derive(Debug, Clone, Arbitrary)]
@@ -19,7 +19,7 @@ struct Id {
     v: u64,
 }
 
-#[derive(Debug, Clone, Arbitrary)]
+#[derive(Debug, Clone, PartialEq, Arbitrary)]
 struct Empty {}
 
 #[derive(Debug, Clone, Arbitrary)]
@@ -34,12 +34,22 @@ struct Outer {
 }
 
 #[test]
-fn named_struct_generates() {
+fn named_struct_fields_are_generated_independently() {
+    // Stronger than "it generates": both fields vary over their full signed
+    // range and every sign combination appears, so the derive wires each field
+    // to its own generator rather than, say, correlating or fixing one.
     let mut rng = Random::new(1);
     let g = Point::arbitrary();
-    for _ in 0..100 {
-        let _p = g.generate(&mut rng).value().clone();
+    let (mut xs, mut ys) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let mut signs = std::collections::HashSet::new();
+    for _ in 0..2000 {
+        let p = g.generate(&mut rng).value().clone();
+        xs.insert(p.x);
+        ys.insert(p.y);
+        signs.insert((p.x >= 0, p.y >= 0));
     }
+    assert!(xs.len() > 1000 && ys.len() > 1000, "fields not varying: {} / {}", xs.len(), ys.len());
+    assert_eq!(signs.len(), 4, "not all sign combinations appeared: {signs:?}");
 }
 
 #[test]
@@ -54,36 +64,63 @@ fn named_struct_shrinks_each_field_toward_zero() {
 }
 
 #[test]
-fn tuple_struct_generates_and_constructs() {
+fn tuple_struct_fields_reach_type_extremes() {
+    // Both tuple-struct fields reach near both ends of u8 — the per-field
+    // generators cover the type range, not just a narrow band.
     let mut rng = Random::new(2);
     let g = Pair::arbitrary();
-    for _ in 0..50 {
+    let (mut lo0, mut hi0, mut lo1, mut hi1) = (false, false, false, false);
+    for _ in 0..3000 {
         let p = g.generate(&mut rng).value().clone();
-        let _ = (p.0, p.1);
+        lo0 |= p.0 < 8;
+        hi0 |= p.0 > 247;
+        lo1 |= p.1 < 8;
+        hi1 |= p.1 > 247;
     }
+    assert!(lo0 && hi0 && lo1 && hi1, "a field never reached an extreme");
 }
 
 #[test]
-fn unit_and_empty_structs() {
+fn unit_and_empty_structs_derive_and_construct() {
+    // Irreducible: unit and field-less structs have exactly one value, so there
+    // is nothing to vary or shrink. This is a compile-and-smoke check that the
+    // macro emits a valid `just`-style generator for those shapes.
     let mut rng = Random::new(3);
-    let _u = Unit::arbitrary().generate(&mut rng);
-    let _e = Empty::arbitrary().generate(&mut rng);
+    assert_eq!(*Unit::arbitrary().generate(&mut rng).value(), Unit);
+    assert_eq!(*Empty::arbitrary().generate(&mut rng).value(), Empty {});
 }
 
 #[test]
-fn single_field_struct() {
+fn single_field_struct_covers_its_range() {
     let mut rng = Random::new(4);
     let g = Id::arbitrary();
-    let _ = g.generate(&mut rng).value().v;
+    let mut seen = std::collections::HashSet::new();
+    let mut saw_large = false;
+    for _ in 0..2000 {
+        let v = g.generate(&mut rng).value().v;
+        seen.insert(v);
+        saw_large |= v > u64::MAX / 2;
+    }
+    assert!(seen.len() > 1000, "single field barely varies: {}", seen.len());
+    assert!(saw_large, "single u64 field never reached the upper half of its range");
 }
 
 #[test]
-fn generic_struct_is_arbitrary() {
+fn generic_struct_composes_and_inner_value_varies() {
     let mut rng = Random::new(5);
     let g = <Wrap<u8>>::arbitrary();
-    let _ = g.generate(&mut rng).value().0;
-    // and composes further
-    let _gg = <Wrap<Vec<bool>>>::arbitrary().generate(&mut rng);
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..1000 {
+        seen.insert(g.generate(&mut rng).value().0);
+    }
+    assert!(seen.len() > 50, "generic inner value barely varies: {}", seen.len());
+    // and composes through another Arbitrary container
+    let mut saw_nonempty = false;
+    let gg = <Wrap<Vec<bool>>>::arbitrary();
+    for _ in 0..200 {
+        saw_nonempty |= !gg.generate(&mut rng).value().0.is_empty();
+    }
+    assert!(saw_nonempty, "Wrap<Vec<bool>> never produced a non-empty inner vec");
 }
 
 #[test]
@@ -548,16 +585,20 @@ fn enum_minimises_when_nested_in_a_struct() {
 }
 
 #[test]
-fn generic_enum_is_arbitrary() {
+fn generic_enum_reaches_every_variant_and_composes() {
+    // Reachability witness: a generic enum generates each of its variants, so
+    // the derive builds and selects among all of them (not just the first).
     let mut rng = Random::new(4);
     let g = <Holder<u8>>::arbitrary();
-    for _ in 0..100 {
+    let (mut empty, mut one, mut two) = (false, false, false);
+    for _ in 0..1000 {
         match g.generate(&mut rng).value().clone() {
-            Holder::Empty => {}
-            Holder::One(_) => {}
-            Holder::Two(_, _) => {}
+            Holder::Empty => empty = true,
+            Holder::One(_) => one = true,
+            Holder::Two(_, _) => two = true,
         }
     }
+    assert!(empty && one && two, "a variant was never generated: {empty}/{one}/{two}");
     // nests through other Arbitrary containers
     let _ = <Holder<Vec<bool>>>::arbitrary().generate(&mut rng);
 }

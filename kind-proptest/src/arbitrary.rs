@@ -147,31 +147,59 @@ mod tests {
     use crate::random::Random;
 
     #[test]
-    fn primitives_generate_in_type_range() {
+    fn primitives_cover_their_type_range() {
         let mut rng = Random::new(1);
-        for _ in 0..100 {
-            let _ = *u8::arbitrary().generate(&mut rng).value();
-            let _ = *bool::arbitrary().generate(&mut rng).value();
+        let (mut u_lo, mut u_hi) = (false, false);
+        let (mut b_t, mut b_f) = (false, false);
+        for _ in 0..3000 {
+            let u = *u8::arbitrary().generate(&mut rng).value();
+            u_lo |= u < 8;
+            u_hi |= u > 247;
+            match *bool::arbitrary().generate(&mut rng).value() {
+                true => b_t = true,
+                false => b_f = true,
+            }
             assert!(f64::arbitrary().generate(&mut rng).value().is_finite());
         }
+        assert!(u_lo && u_hi, "u8 did not reach both ends of its range");
+        assert!(b_t && b_f, "bool did not reach both values");
     }
 
     #[test]
-    fn containers_compose() {
+    fn containers_compose_and_reach_both_shapes() {
         let mut rng = Random::new(2);
         let g = <Vec<Option<u8>>>::arbitrary();
-        for _ in 0..100 {
+        let (mut empty, mut nonempty, mut some, mut none) = (false, false, false, false);
+        for _ in 0..1000 {
             let v = g.generate(&mut rng).value().clone();
             assert!(v.len() <= DEFAULT_MAX_LEN);
+            empty |= v.is_empty();
+            nonempty |= !v.is_empty();
+            some |= v.iter().any(|o| o.is_some());
+            none |= v.iter().any(|o| o.is_none());
         }
+        assert!(empty && nonempty, "Vec never reached both empty and non-empty");
+        assert!(some && none, "inner Option never reached both Some and None");
         let m = <BTreeMap<u8, bool>>::arbitrary();
         assert!(m.generate(&mut rng).value().len() <= DEFAULT_MAX_LEN);
     }
 
     #[test]
-    fn tuples_are_arbitrary() {
+    fn tuple_components_vary_independently() {
         let mut rng = Random::new(3);
         let g = <(u8, bool, i16)>::arbitrary();
-        let _ = g.generate(&mut rng).value().clone();
+        let mut firsts = std::collections::HashSet::new();
+        let (mut b_t, mut b_f, mut neg, mut pos) = (false, false, false, false);
+        for _ in 0..2000 {
+            let (a, b, c) = *g.generate(&mut rng).value();
+            firsts.insert(a);
+            b_t |= b;
+            b_f |= !b;
+            neg |= c < 0;
+            pos |= c > 0;
+        }
+        assert!(firsts.len() > 100, "first component barely varies: {}", firsts.len());
+        assert!(b_t && b_f, "bool component did not reach both values");
+        assert!(neg && pos, "i16 component did not reach both signs");
     }
 }
