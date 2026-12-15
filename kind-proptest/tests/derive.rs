@@ -225,6 +225,26 @@ fn all_fields_pinned_is_a_constant_generator() {
     assert_eq!(v, AllPinned { a: 7, b: String::new() });
 }
 
+// A marker type that is deliberately NOT Arbitrary.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct NotArb;
+
+#[derive(Debug, Clone, Arbitrary)]
+struct Phantom<T> {
+    value: u32,
+    #[proptest(default)]
+    _marker: std::marker::PhantomData<T>,
+}
+
+#[test]
+fn generic_param_used_only_in_a_pinned_field_needs_no_arbitrary() {
+    // Compiles only because the derive does not bound `T: Arbitrary` when `T`
+    // appears solely in a pinned field — `NotArb` has no Arbitrary impl.
+    let mut rng = Random::new(4);
+    let p = <Phantom<NotArb>>::arbitrary().generate(&mut rng).value().clone();
+    let _ = p.value;
+}
+
 // ---------------------------------------------------------------------------
 // Variant attribute: #[proptest(weight = N)]
 // ---------------------------------------------------------------------------

@@ -88,19 +88,19 @@
   shrink field-by-field) and for enums (fieldless + data variants). A
   non-recursive enum uses `one_of` (shrinks within the chosen variant); a
   recursive enum (a field mentions the type) is split into base/recursive cases
-  and built with the `recursive` combinator — depth-bounded generation so it
-  terminates, and collapse-to-base shrinking. Fields take a custom generator via
-  `#[proptest(gen = ...)]`, fields pin to a constant with
-  `#[proptest(default)]` / `#[proptest(default = ...)]` (no `Arbitrary` needed,
-  not shrunk), and enum variants take a relative `#[proptest(weight = N)]`. See
-  `tests/derive.rs`.
+  and built with the `recursive` combinator — size-bounded generation (a shared
+  node budget, so branch-heavy types stay small) and collapse-to-base shrinking.
+  Fields take a custom generator via `#[proptest(gen = ...)]`, pin to a constant
+  with `#[proptest(default)]` / `#[proptest(default = ...)]` (no `Arbitrary`
+  needed, not shrunk), and enum variants take a relative `#[proptest(weight =
+  N)]` (on recursive enums too). Generic bounds are inferred: `Arbitrary + Clone`
+  only on parameters a generated field uses. See `tests/derive.rs`.
 
 ## Later
-- Derive macro follow-ups: variant `weight` on recursive enums; explicit
-  `where`/`bound` control for generic impls; a true size *budget* (not just a
-  depth limit) so branch-heavy recursive variants such as `Vec<Self>` stay
-  small. (Pinning with `#[proptest(default)]` already covers non-`Arbitrary`
-  fields and structs with more than 6 generated fields.)
+- Derive macro follow-ups (nice-to-have): an explicit `#[proptest(bound =
+  "...")]` escape hatch for the rare case the inferred generic bounds are wrong;
+  `#[proptest(filter = ...)]` for whole-type invariants. The derive is otherwise
+  feature-complete for structs and enums.
 - Stateful testing enhancements:
   - generate and shrink the initial state too (currently a fixed factory)
   - optional end-of-sequence `postcheck` hook (per-action asserts cover most of it)

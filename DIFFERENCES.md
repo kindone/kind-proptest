@@ -105,8 +105,13 @@ values are generated, not how they shrink.
   the rest. `gen` and `default` are mutually exclusive (a field is generated or
   pinned). We deliberately did *not* add a `skip` keyword: on a field it would
   duplicate `default`, and on a variant it would duplicate `weight = 0` — one
-  spelling per concept. (A true size budget for branch-heavy recursive variants
-  such as `Vec<Self>` is still to come.)
+  spelling per concept.
+- **Smart generic bounds.** The derive bounds `Arbitrary + Clone` only on the
+  type parameters that a *generated* field uses; a parameter appearing solely in
+  pinned fields (e.g. `PhantomData<T>`) gets a bare `'static` bound, so a type
+  like `struct Tagged<T> { v: u32, #[proptest(default)] _p: PhantomData<T> }`
+  can be instantiated with a `T` that is not `Arbitrary`. (serde-style "bound
+  only what you use", without a manual `bound = "..."` escape hatch.)
 
 ## Stateful testing
 

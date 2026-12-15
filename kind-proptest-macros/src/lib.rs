@@ -32,6 +32,11 @@
 //! Weights apply to recursive enums too (a heavier recursive variant yields
 //! larger values, up to the size budget).
 //!
+//! For a generic type, `Arbitrary + Clone` is bound only on the type
+//! parameters that a *generated* field uses; a parameter that appears solely in
+//! pinned fields (e.g. `PhantomData<T>`) gets just a `'static` bound, so it can
+//! be instantiated with types that are not `Arbitrary`.
+//!
 //! Generated code refers to the support crate as `::kind_proptest`, so the
 //! crate must be in scope under that name.
 
@@ -131,12 +136,22 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
         Data::Union(_) => return err(&name, "derive(Arbitrary) does not support unions"),
     };
 
-    // Add `Arbitrary + Clone` to every type parameter.
+    // Bound `Arbitrary + Clone` only on type parameters that a *generated*
+    // field actually uses. A parameter that appears solely in pinned
+    // (`#[proptest(default)]`) fields — e.g. `PhantomData<T>` — gets no bound,
+    // since nothing calls `T::arbitrary()` or clones a `T`.
+    let gen_types = generated_field_types(&input.data);
     let mut generics = input.generics.clone();
     for p in &mut generics.params {
         if let GenericParam::Type(tp) = p {
-            tp.bounds.push(parse_quote!(::kind_proptest::arbitrary::Arbitrary));
-            tp.bounds.push(parse_quote!(::core::clone::Clone));
+            if gen_types.iter().any(|t| type_mentions(t, &tp.ident)) {
+                tp.bounds.push(parse_quote!(::kind_proptest::arbitrary::Arbitrary));
+                tp.bounds.push(parse_quote!(::core::clone::Clone));
+            } else {
+                // Still required for `Self: 'static` (the return type is
+                // `BoxGen<Self>`), but no Arbitrary/Clone when only pinned.
+                tp.bounds.push(parse_quote!('static));
+            }
         }
     }
     let (impl_g, ty_g, where_g) = generics.split_for_impl();
@@ -149,6 +164,32 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
         }
     }
     .into()
+}
+
+/// The types of every field that is actually generated (i.e. not pinned with
+/// `#[proptest(default)]`), across a struct or all of an enum's variants. Used
+/// to decide which generic parameters need an `Arbitrary + Clone` bound. A
+/// field whose attribute fails to parse is treated as generated (conservative:
+/// keep its bound; the real error surfaces from the body).
+fn generated_field_types(data: &Data) -> Vec<Type> {
+    let mut out = Vec::new();
+    let mut collect = |fields: &Fields| {
+        for f in fields {
+            if !matches!(field_source(f), Ok(FieldSource::Pinned(_))) {
+                out.push(f.ty.clone());
+            }
+        }
+    };
+    match data {
+        Data::Struct(s) => collect(&s.fields),
+        Data::Enum(e) => {
+            for v in &e.variants {
+                collect(&v.fields);
+            }
+        }
+        Data::Union(_) => {}
+    }
+    out
 }
 
 /// How a field gets its value.
