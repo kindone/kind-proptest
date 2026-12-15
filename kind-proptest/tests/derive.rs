@@ -556,8 +556,8 @@ fn chain_all_zero(c: &Chain) -> bool {
 
 #[test]
 fn branch_heavy_recursive_enum_terminates() {
-    // Two recursive fields per node: still bounded by the depth limit (so at
-    // most ~2^RECURSION_LIMIT leaves), never diverging.
+    // Two recursive fields per node: the shared size budget bounds the total
+    // number of nodes regardless of branching, so it never diverges.
     #[derive(Debug, Clone, Arbitrary)]
     #[allow(dead_code)]
     enum Tree {
@@ -574,20 +574,22 @@ fn branch_heavy_recursive_enum_terminates() {
     for seed in 0..500u64 {
         let mut rng = Random::new(seed);
         let n = leaves(g.generate(&mut rng).value());
-        assert!(n <= 1 << RECURSION_LIMIT, "tree too large: {n} leaves");
+        // at most BUDGET internal Node choices => at most BUDGET + 1 leaves
+        assert!(n <= RECURSION_SIZE_BUDGET + 1, "tree too large: {n} leaves");
     }
 }
 
 #[test]
-fn recursive_generation_is_depth_bounded() {
-    // Spec: ∀ seed, generation terminates and nests at most RECURSION_LIMIT
-    // deep — so a self-referential type never diverges or overflows the stack.
+fn recursive_generation_is_size_bounded() {
+    // Spec: ∀ seed, generation terminates and produces at most
+    // RECURSION_SIZE_BUDGET recursive nodes — so a self-referential type never
+    // diverges or overflows the stack.
     let g = Chain::arbitrary();
     let mut saw_recursion = false;
     for seed in 0..1000u64 {
         let mut rng = Random::new(seed);
         let len = chain_len(g.generate(&mut rng).value());
-        assert!(len <= RECURSION_LIMIT, "generated chain too deep: {len}");
+        assert!(len <= RECURSION_SIZE_BUDGET, "generated chain too long: {len}");
         saw_recursion |= len > 0;
     }
     assert!(saw_recursion, "recursive variant was never generated");

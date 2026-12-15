@@ -33,7 +33,7 @@ pub mod prelude {
     pub use crate::gen::{
         accumulate, aggregate, chain, derive, element_of, element_of_weighted, just, lazy, one_of,
         one_of_weighted, recursive, rest, tuple, weighted, zip, BoxGen, Gen, TupleGen, Weighted,
-        RECURSION_LIMIT,
+        RECURSION_SIZE_BUDGET,
     };
     pub use crate::generator::boolean::{bool_with, boolean};
     pub use crate::generator::floating::{floating, floating_with};

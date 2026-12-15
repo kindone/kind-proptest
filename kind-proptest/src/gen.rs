@@ -155,14 +155,29 @@ pub fn lazy<T: 'static>(make: impl Fn() -> BoxGen<T> + 'static) -> BoxGen<T> {
     BoxGen::from_fn(move |rng| make().generate(rng))
 }
 
-/// Maximum nesting depth a [`recursive`] generator will build before it stops
-/// choosing recursive variants. Bounds generation of self-referential types.
-pub const RECURSION_LIMIT: usize = 4;
+/// Total number of recursive nodes a [`recursive`] generator may produce while
+/// building one top-level value. A *size* budget (shared across the whole
+/// value), not a depth limit, so a branch-heavy type such as `Node(Box<Self>,
+/// Box<Self>)` or `Vec<Self>` stays bounded no matter its branching factor.
+pub const RECURSION_SIZE_BUDGET: usize = 32;
 
 thread_local! {
-    /// Current nesting depth across all `recursive` generators on this thread.
-    /// A single shared counter also bounds mutual recursion between types.
-    static RECURSION_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Recursive-node budget remaining for the top-level value currently being
+    /// generated on this thread, or `None` when no `recursive` generation is in
+    /// progress. A single shared counter also bounds mutual recursion.
+    static RECURSION_BUDGET: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Restores the budget to `None` when the top-level `recursive` call returns
+/// (including on unwind), so the next value starts with a fresh budget.
+struct BudgetGuard(bool);
+impl Drop for BudgetGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            RECURSION_BUDGET.with(|b| b.set(None));
+        }
+    }
 }
 
 /// Builds a generator for a self-referential type (as `#[derive(Arbitrary)]`
@@ -170,10 +185,11 @@ thread_local! {
 /// `rec` generators do and must be wrapped in [`lazy`] so construction does not
 /// recurse forever.
 ///
-/// *Generation* is depth-bounded: while the nesting depth is under
-/// [`RECURSION_LIMIT`] a recursive alternative may be chosen (bumping the
-/// depth around its fields), and once the limit is reached only base cases are
-/// produced, so every value is finite.
+/// *Generation* is size-bounded: the top-level value gets a shared budget of
+/// [`RECURSION_SIZE_BUDGET`] recursive nodes, each recursive choice spends one,
+/// and once the budget is gone only base cases are produced. The budget is
+/// spent globally across siblings, so total size is bounded regardless of
+/// branching factor; the per-step coin flip also makes most values small.
 ///
 /// *Shrinking* can collapse across variants: a value from a recursive
 /// alternative offers the base cases as its first (simplest) shrink candidates,
@@ -186,16 +202,24 @@ pub fn recursive<T: Clone + 'static>(base: Vec<BoxGen<T>>, rec: Vec<BoxGen<T>>) 
         "recursive requires at least one base (non-recursive) case to terminate"
     );
     BoxGen::from_fn(move |rng| {
-        let depth = RECURSION_DEPTH.with(|d| d.get());
-        let allow_rec = !rec.is_empty() && depth < RECURSION_LIMIT;
+        // Claim (or inherit) the top-level budget for this value.
+        let top = RECURSION_BUDGET.with(|b| b.get().is_none());
+        if top {
+            RECURSION_BUDGET.with(|b| b.set(Some(RECURSION_SIZE_BUDGET)));
+        }
+        let _guard = BudgetGuard(top);
+
+        let budget = RECURSION_BUDGET.with(|b| b.get().unwrap());
+        let allow_rec = !rec.is_empty() && budget > 0;
         let total = base.len() + if allow_rec { rec.len() } else { 0 };
         let i = rng.size(0, total);
         if i < base.len() {
             base[i].generate(rng)
         } else {
-            RECURSION_DEPTH.with(|d| d.set(depth + 1));
+            // Spend one node of the shared budget; it is not restored after the
+            // subtree, so siblings draw from what is left.
+            RECURSION_BUDGET.with(|b| b.set(Some(budget - 1)));
             let shr = rec[i - base.len()].generate(rng);
-            RECURSION_DEPTH.with(|d| d.set(depth));
             prepend_base_shrinks(shr, base.clone(), rng.next_u64())
         }
     })

@@ -72,17 +72,19 @@ values are generated, not how they shrink.
   enum combines its variants with `one_of`: uniform choice, and shrinking stays
   *within* the chosen variant (fields minimise, but one variant is never
   rewritten into another).
-- **Recursive enums are depth-bounded and collapse when shrinking.** A variant
+- **Recursive enums are size-bounded and collapse when shrinking.** A variant
   whose field mentions the enum (e.g. `Cons(u8, Box<Self>)`) is detected
   syntactically; such variants are split from the base cases and the generator
-  is built with a new `recursive(base, rec)` combinator. Generation carries a
-  thread-local nesting depth and stops choosing recursive variants past
-  `RECURSION_LIMIT`, so every value is finite — cppproptest instead leans on a
-  hand-written `size`/base-case in the `Arbitrary` specialisation. Shrinking
-  prepends the base cases as the first (simplest) candidates, so a deep value
-  collapses toward a base case before its fields are touched — giving
-  cross-variant shrinking that plain `one_of` does not. A recursive enum with no
-  base case is a compile error.
+  is built with a new `recursive(base, rec)` combinator. Generation draws from a
+  shared per-value budget of `RECURSION_SIZE_BUDGET` recursive nodes — a *size*
+  budget spent globally across siblings, not a depth limit — so the total stays
+  bounded even for a branch-heavy type like `Node(Box<Self>, Box<Self>)` or
+  `Vec<Self>`, and the per-step coin flip keeps most values small. cppproptest
+  instead leans on a hand-written `size`/base-case in the `Arbitrary`
+  specialisation. Shrinking prepends the base cases as the first (simplest)
+  candidates, so a deep value collapses toward a base case before its fields are
+  touched — giving cross-variant shrinking that plain `one_of` does not. A
+  recursive enum with no base case is a compile error.
 - **Field generator overrides via an attribute.** `#[proptest(gen = EXPR)]` on a
   struct field or enum-variant field swaps in a custom `Gen` (e.g.
   `#[proptest(gen = int_range(1, 10))]`) in place of the field's `Arbitrary`
