@@ -295,6 +295,12 @@ fn map_tree_always_progresses() {
 
 /// Builds a dependent-chain shrinkable from explicit element values, each using
 /// the integral shrinker (target 0), exactly as `aggregate` does internally.
+///
+/// NOTE: these two `aggregate_tree_*` tests are *white-box* — they exercise the
+/// `shrink_aggregate` shrinker directly rather than through the public
+/// `aggregate` generator, so they can feed fixed chains and assert the tree
+/// structure precisely. The black-box behaviour of `aggregate` (valid chains,
+/// minimal prefix) is covered in `tests/generators.rs`; keep both.
 fn aggregate_tree(values: &[i32], min: usize) -> Shrinkable<Vec<i32>> {
     use kind_proptest::shrinker::listlike::shrink_aggregate;
     shrink_aggregate(values.iter().map(|x| shrink_integral(*x)).collect(), min)

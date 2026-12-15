@@ -119,12 +119,18 @@ fn accumulate_shrinks_to_fewest_steps() {
 // @type:    property  @quality: correctness (nested ∀range ∀sample)
 #[test]
 fn int_range_values_and_shrinks_stay_in_bounds_over_random_ranges() {
+    // Nested property: the outer run generates the range bounds *and* the seed
+    // the inner sampling uses, so no hand-rolled RNG mixing is needed.
     Property::new().seed(102).runs(400).run(
-        tuple((int_range(-100_000i64, 100_000), int_range(-100_000i64, 100_000))),
-        |&(a, b)| {
+        tuple((
+            int_range(-100_000i64, 100_000),
+            int_range(-100_000i64, 100_000),
+            int_range(0u64, u64::MAX),
+        )),
+        |&(a, b, seed)| {
             let (lo, hi) = (a.min(b), a.max(b));
             let g = int_range(lo, hi);
-            let mut rng = Random::new((a as u64).wrapping_mul(0x9e3779b97f4a7c15) ^ b as u64);
+            let mut rng = Random::new(seed);
             (0..200).all(|_| {
                 let s = g.generate(&mut rng);
                 (lo..=hi).contains(s.value()) && s.shrinks().all(|c| (lo..=hi).contains(c.value()))

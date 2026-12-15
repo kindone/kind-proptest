@@ -149,23 +149,32 @@ fn floats_are_finite_by_default() {
 
 #[test]
 fn float_special_probabilities() {
-    let mut rng = Random::new(12);
+    // Pool several seeds so the check does not hinge on one lucky stream; the
+    // sample count (budget) is separate from the asserted probabilities
+    // (the semantic contract of floating_with).
     let g = floating_with::<f64>(0.2, 0.3, 0.1);
-    let n = 20_000;
-    let (mut nan, mut pos, mut neg) = (0, 0, 0);
-    for _ in 0..n {
-        let v = *g.generate(&mut rng).value();
-        nan += v.is_nan() as u32;
-        pos += (v == f64::INFINITY) as u32;
-        neg += (v == f64::NEG_INFINITY) as u32;
+    let per_seed = 20_000u32;
+    let seeds = [12u64, 13, 14];
+    let (mut nan, mut pos, mut neg) = (0u32, 0u32, 0u32);
+    for &seed in &seeds {
+        let mut rng = Random::new(seed);
+        for _ in 0..per_seed {
+            let v = *g.generate(&mut rng).value();
+            nan += v.is_nan() as u32;
+            pos += (v == f64::INFINITY) as u32;
+            neg += (v == f64::NEG_INFINITY) as u32;
+        }
     }
+    let n = per_seed * seeds.len() as u32;
     let ratio = |c: u32| c as f64 / n as f64;
-    assert!((ratio(nan) - 0.2).abs() < 0.02);
-    assert!((ratio(pos) - 0.3).abs() < 0.02);
-    assert!((ratio(neg) - 0.1).abs() < 0.02);
+    // Pooled over 60k samples the sampling error is tiny; 0.02 is a generous
+    // (>7σ) band that still catches a mis-wired probability.
+    assert!((ratio(nan) - 0.2).abs() < 0.02, "nan ratio {}", ratio(nan));
+    assert!((ratio(pos) - 0.3).abs() < 0.02, "+inf ratio {}", ratio(pos));
+    assert!((ratio(neg) - 0.1).abs() < 0.02, "-inf ratio {}", ratio(neg));
 
     let all_nan = floating_with::<f32>(1.0, 0.0, 0.0);
-    assert!(all_nan.generate(&mut rng).value().is_nan());
+    assert!(all_nan.generate(&mut Random::new(99)).value().is_nan());
 }
 
 #[test]
