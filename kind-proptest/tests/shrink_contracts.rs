@@ -347,15 +347,21 @@ fn fails(kind: u8, k: u32, v: &[u8]) -> bool {
 }
 
 /// Shrinks a random failing list and hands the reported result to `check`.
+/// Guards that at least one counterexample was actually produced, so the
+/// minimality assertions can never pass vacuously if generation stops failing.
 fn for_shrunk_lists(check: impl Fn(u8, u32, &[u8])) {
+    use std::cell::Cell;
+    let failures = Cell::new(0u32);
     let input = tuple((int_range(0u64, u64::MAX), int_range(0u8, 3), int_range(0u32, 100)));
     Property::new().seed(7).runs(300).run(input, |(seed, kind, k)| {
         let inner = Property::new().seed(*seed);
         let list = vec_of(int_range(0u8, 50), 0, 8);
         if let Err(failure) = inner.check(list, |v| !fails(*kind, *k, v)) {
+            failures.set(failures.get() + 1);
             check(*kind, *k, &failure.shrunk);
         }
     });
+    assert!(failures.get() > 0, "no counterexample was produced; minimality went unchecked");
 }
 
 #[test]
@@ -384,6 +390,8 @@ fn shrunk_list_has_no_lowerable_value() {
 
 #[test]
 fn shrunk_string_cannot_be_trimmed_at_either_end() {
+    use std::cell::Cell;
+    let checked = Cell::new(0u32);
     let input = tuple((int_range(0u64, u64::MAX), int_range(0u8, 2), int_range(0u32, 100)));
     Property::new().seed(8).runs(300).run(input, |(seed, kind, k)| {
         // failing predicates over strings made of a, b and c
@@ -396,15 +404,19 @@ fn shrunk_string_cannot_be_trimmed_at_either_end() {
         if let Err(f) = Property::new().seed(*seed).check(strings, |s| !fails(s)) {
             let s = f.shrunk;
             if !s.is_empty() {
+                checked.set(checked.get() + 1);
                 assert!(!fails(&s[1..]), "{s:?}: first char can go");
                 assert!(!fails(&s[..s.len() - 1]), "{s:?}: last char can go");
             }
         }
     });
+    assert!(checked.get() > 0, "no non-empty counterexample was produced; minimality unchecked");
 }
 
 #[test]
 fn shrunk_tuple_has_no_lowerable_component() {
+    use std::cell::Cell;
+    let checked = Cell::new(0u32);
     let input = tuple((int_range(0u64, u64::MAX), int_range(0u8, 2), int_range(0u32, 60)));
     Property::new().seed(9).runs(300).run(input, |(seed, kind, k)| {
         // predicates that couple the components
@@ -417,6 +429,7 @@ fn shrunk_tuple_has_no_lowerable_component() {
         let Err(f) = Property::new().seed(*seed).check(g, |(a, b, c)| !fails(*a, *b, *c)) else {
             return;
         };
+        checked.set(checked.get() + 1);
         let (a, b, c) = *f.shrunk;
         for x in shrink_integral(a).shrinks() {
             assert!(!fails(*x.value(), b, c), "({a},{b},{c}): a can be {}", x.value());
@@ -428,22 +441,26 @@ fn shrunk_tuple_has_no_lowerable_component() {
             assert!(!fails(a, b, *x.value()), "({a},{b},{c}): c can be {}", x.value());
         }
     });
+    assert!(checked.get() > 0, "no counterexample was produced; minimality unchecked");
 }
 
 #[test]
 fn shrunk_nested_list_is_minimal() {
     // needs both outer and inner removals and then value shrinks
+    let mut checked = 0u32;
     for seed in 0..30 {
         let g = vec_of(vec_of(int_range(0u8, 100), 0, 5), 0, 5);
         let result = Property::new()
             .seed(seed)
             .check(g, |v| v.iter().map(|x| x.len()).sum::<usize>() < 4);
         if let Err(f) = result {
+            checked += 1;
             assert_eq!(f.shrunk.iter().map(|x| x.len()).sum::<usize>(), 4, "{:?}", f.shrunk);
             assert!(f.shrunk.iter().all(|x| !x.is_empty()), "{:?}", f.shrunk);
             assert!(f.shrunk.iter().flatten().all(|x| *x == 0), "{:?}", f.shrunk);
         }
     }
+    assert!(checked > 0, "no counterexample was produced; minimality unchecked");
 }
 
 /// A long list of large values. Whole-list lockstep shrinking must drive every
