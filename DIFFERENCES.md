@@ -92,8 +92,10 @@ values are generated, not how they shrink.
   of cppproptest passing explicit per-argument generators to `construct<T>(...)`.
 - **Variant weights via an attribute.** `#[proptest(weight = N)]` on an enum
   variant sets its relative selection frequency (default `1`, and `0` is never
-  generated); the macro switches from `one_of` to the normalised
-  `one_of_weighted`. Not yet supported on recursive enums.
+  generated). A non-recursive enum switches from `one_of` to the normalised
+  `one_of_weighted`; a recursive enum carries the weights into `recursive`, so
+  weighting the recursive variant heavier makes larger values (bounded by the
+  size budget) — a reachable base variant with non-zero weight is required.
 - **Pinned fields via an attribute.** `#[proptest(default)]` (or
   `#[proptest(default = EXPR)]`) on a struct field or variant field fixes it to
   a constant (`Default::default()`, or `EXPR`): it is never generated, never

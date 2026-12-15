@@ -194,13 +194,23 @@ impl Drop for BudgetGuard {
 /// *Shrinking* can collapse across variants: a value from a recursive
 /// alternative offers the base cases as its first (simplest) shrink candidates,
 /// so a deep structure minimises toward a base case before its fields are
-/// touched. Panics if `base` is empty (a recursive type with no base case can
-/// never terminate).
-pub fn recursive<T: Clone + 'static>(base: Vec<BoxGen<T>>, rec: Vec<BoxGen<T>>) -> BoxGen<T> {
+/// touched.
+///
+/// Each generator carries a relative selection weight (as `one_of_weighted`
+/// does); within the active set a higher weight is chosen more often, and a
+/// `0`-weight generator is never produced (but is still offered when shrinking).
+/// Panics if `base` is empty or all base weights are zero — a recursive type
+/// needs a reachable base case to terminate.
+pub fn recursive<T: Clone + 'static>(
+    base: Vec<(u64, BoxGen<T>)>,
+    rec: Vec<(u64, BoxGen<T>)>,
+) -> BoxGen<T> {
     assert!(
         !base.is_empty(),
         "recursive requires at least one base (non-recursive) case to terminate"
     );
+    let base_total: u64 = base.iter().map(|(w, _)| *w).sum();
+    assert!(base_total > 0, "recursive requires a base case with non-zero weight");
     BoxGen::from_fn(move |rng| {
         // Claim (or inherit) the top-level budget for this value.
         let top = RECURSION_BUDGET.with(|b| b.get().is_none());
@@ -211,17 +221,29 @@ pub fn recursive<T: Clone + 'static>(base: Vec<BoxGen<T>>, rec: Vec<BoxGen<T>>) 
 
         let budget = RECURSION_BUDGET.with(|b| b.get().unwrap());
         let allow_rec = !rec.is_empty() && budget > 0;
-        let total = base.len() + if allow_rec { rec.len() } else { 0 };
-        let i = rng.size(0, total);
-        if i < base.len() {
-            base[i].generate(rng)
-        } else {
-            // Spend one node of the shared budget; it is not restored after the
-            // subtree, so siblings draw from what is left.
-            RECURSION_BUDGET.with(|b| b.set(Some(budget - 1)));
-            let shr = rec[i - base.len()].generate(rng);
-            prepend_base_shrinks(shr, base.clone(), rng.next_u64())
+
+        // Weighted pick over base (always) + rec (while budget remains).
+        let rec_total: u64 = if allow_rec { rec.iter().map(|(w, _)| *w).sum() } else { 0 };
+        let mut r = rng.size(0, (base_total + rec_total) as usize) as u64;
+        for (w, g) in &base {
+            if *w > 0 && r < *w {
+                return g.generate(rng);
+            }
+            r -= *w;
         }
+        // Must land in the recursive set now. Spend one node of the shared
+        // budget; it is not restored after the subtree, so siblings draw from
+        // what is left.
+        RECURSION_BUDGET.with(|b| b.set(Some(budget - 1)));
+        for (w, g) in &rec {
+            if *w > 0 && r < *w {
+                let shr = g.generate(rng);
+                let base_gens = base.iter().map(|(_, g)| g.clone()).collect();
+                return prepend_base_shrinks(shr, base_gens, rng.next_u64());
+            }
+            r -= *w;
+        }
+        unreachable!("weighted pick fell through: r out of range")
     })
 }
 

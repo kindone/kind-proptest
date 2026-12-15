@@ -29,7 +29,8 @@
 //!
 //! An enum variant may set its relative selection frequency with
 //! `#[proptest(weight = N)]` (default `1`); a `0` weight is never generated.
-//! Weights are not yet supported on recursive enums.
+//! Weights apply to recursive enums too (a heavier recursive variant yields
+//! larger values, up to the size budget).
 //!
 //! Generated code refers to the support crate as `::kind_proptest`, so the
 //! crate must be in scope under that name.
@@ -60,7 +61,7 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
             let mut base = Vec::new();
             let mut base_weights: Vec<u64> = Vec::new();
             let mut rec = Vec::new();
-            let mut any_recursive = false;
+            let mut rec_weights: Vec<u64> = Vec::new();
             let mut any_weight = false;
             for v in &e.variants {
                 let weight = match variant_weight(v) {
@@ -74,22 +75,15 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
                 let ctor = quote! { #name::#vident };
                 let g = fields_gen(&ctor, &v.fields);
                 if variant_is_recursive(v, &name) {
-                    any_recursive = true;
                     // `lazy` defers building the self-referential generator to
                     // generation time, so construction of `arbitrary()` does
                     // not recurse forever.
                     rec.push(quote! { ::kind_proptest::gen::lazy(|| #g) });
+                    rec_weights.push(weight);
                 } else {
                     base.push(g);
                     base_weights.push(weight);
                 }
-            }
-            if any_recursive && any_weight {
-                return err(
-                    &name,
-                    "derive(Arbitrary) does not support `#[proptest(weight = ...)]` on a \
-                     recursive enum yet",
-                );
             }
             if rec.is_empty() {
                 if any_weight {
@@ -111,11 +105,25 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
                     "derive(Arbitrary) cannot generate a recursive enum with no base \
                      (non-recursive) variant: generation would never terminate",
                 );
+            } else if base_weights.iter().all(|w| *w == 0) {
+                return err(
+                    &name,
+                    "derive(Arbitrary): a recursive enum needs a base variant with non-zero \
+                     weight to terminate",
+                );
             } else {
+                let base_items = base
+                    .iter()
+                    .zip(&base_weights)
+                    .map(|(g, w)| quote! { (#w, #g) });
+                let rec_items = rec
+                    .iter()
+                    .zip(&rec_weights)
+                    .map(|(g, w)| quote! { (#w, #g) });
                 quote! {
                     ::kind_proptest::gen::recursive(
-                        ::std::vec![ #(#base),* ],
-                        ::std::vec![ #(#rec),* ],
+                        ::std::vec![ #(#base_items),* ],
+                        ::std::vec![ #(#rec_items),* ],
                     )
                 }
             }

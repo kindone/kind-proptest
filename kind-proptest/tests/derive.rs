@@ -260,6 +260,37 @@ fn variant_weights_bias_selection() {
     assert!((0.87..0.93).contains(&frac), "expected ~0.9 Common, got {frac}");
 }
 
+#[derive(Debug, Clone, Arbitrary)]
+#[allow(dead_code)]
+enum Deep {
+    Stop,
+    #[proptest(weight = 4)]
+    More(Box<Deep>),
+}
+
+#[test]
+fn variant_weights_apply_to_recursive_enums() {
+    // Spec: weighting the recursive variant heavier makes deeper structures
+    // (vs. the ~1-long uniform mean), while the size budget still bounds it.
+    fn depth(d: &Deep) -> usize {
+        match d {
+            Deep::Stop => 0,
+            Deep::More(inner) => 1 + depth(inner),
+        }
+    }
+    let g = Deep::arbitrary();
+    let mut total = 0usize;
+    let n = 4000;
+    for seed in 0..n {
+        let mut rng = Random::new(seed);
+        let d = depth(g.generate(&mut rng).value());
+        assert!(d <= RECURSION_SIZE_BUDGET, "recursive value exceeded budget: {d}");
+        total += d;
+    }
+    let mean = total as f64 / n as f64;
+    assert!(mean > 2.0, "4:1 recursive weight should give a mean depth > 2, got {mean}");
+}
+
 #[test]
 fn zero_weight_variant_is_never_generated() {
     let mut rng = Random::new(2);
