@@ -7,6 +7,17 @@
 
 use kind_proptest::prelude::*;
 
+// --- Execution budgets ------------------------------------------------------
+// Longest action sequence a bug-hunting run builds. Long enough to interleave
+// the few state-dependent actions a minimal counterexample needs before
+// shrinking drives the sequence back down. The consistency ("correct holds")
+// tests keep the library's default length range, since they only need broad
+// sampling, not a particular schedule.
+const MAX_ACTIONS: usize = 40;
+// Runs for a bug-finding + shrinking test: enough that the probabilistic bug
+// surfaces and drives to its minimum on effectively every execution.
+const BUG_HUNT_RUNS: usize = 800;
+
 /// SUT: a counter that can be told to be buggy (clamps `dec` at zero while the
 /// model does not). Model: a plain `i64`.
 #[derive(Default)]
@@ -47,16 +58,14 @@ fn counter_actions() -> impl Fn(&Counter, &i64) -> BoxGen<Action<Counter, i64>> 
 }
 
 // Feature:  a correct SUT/model pair stays consistent for every action sequence.
-// Spec:     ∀ seed, ∀ action sequence (len ≤ 40): no action's consistency
+// Spec:     ∀ seed, ∀ action sequence (default length range): no action's consistency
 //           assertion ever fires. (Per-action check — crash/consistency
 //           tolerance over long sequences.)
 // @type:    stateful  @quality: correctness
 #[test]
 fn correct_counter_holds_over_all_sequences() {
     stateful(Counter::default, |_| 0i64, counter_actions())
-        .action_count(0, 40)
         .seed(1)
-        .runs(400)
         .run();
 }
 
@@ -75,9 +84,9 @@ fn buggy_counter_shrinks_to_single_dec() {
         |_| 0i64,
         counter_actions(),
     )
-    .action_count(0, 40)
+    .action_count(0, MAX_ACTIONS)
     .seed(2)
-    .runs(500)
+    .runs(BUG_HUNT_RUNS)
     .check()
     .unwrap_err();
     assert_eq!(failure.actions, vec!["dec".to_string()], "{failure}");
@@ -98,7 +107,7 @@ fn same_seed_reproduces_minimal_sequence() {
             |_| 0i64,
             counter_actions(),
         )
-        .action_count(0, 40)
+        .action_count(0, MAX_ACTIONS)
         .seed(7)
         .check()
         .unwrap_err()
@@ -119,9 +128,13 @@ struct Dict {
 
 fn dict_actions() -> impl Fn(&Dict, &std::collections::BTreeMap<u8, u8>) -> BoxGen<Action<Dict, std::collections::BTreeMap<u8, u8>>>
 {
+    // A deliberately small key space (0..=KEY_MAX) so that two independent puts
+    // land on the same key often enough for the overwrite bug to surface.
+    const KEY_MAX: u8 = 20;
+    const VAL_MAX: u8 = 20;
     |_s, _m| {
         one_of(vec![
-            tuple((int_range(0u8, 20), int_range(0u8, 20))).map(|&(k, v)| {
+            tuple((int_range(0u8, KEY_MAX), int_range(0u8, VAL_MAX))).map(|&(k, v)| {
                 Action::new(
                     format!("put({k},{v})"),
                     move |s: &mut Dict, m: &mut std::collections::BTreeMap<u8, u8>| {
@@ -135,7 +148,7 @@ fn dict_actions() -> impl Fn(&Dict, &std::collections::BTreeMap<u8, u8>) -> BoxG
                     },
                 )
             }),
-            int_range(0u8, 20).map(|&k| {
+            int_range(0u8, KEY_MAX).map(|&k| {
                 Action::new(
                     format!("remove({k})"),
                     move |s: &mut Dict, m: &mut std::collections::BTreeMap<u8, u8>| {
@@ -154,9 +167,7 @@ fn dict_actions() -> impl Fn(&Dict, &std::collections::BTreeMap<u8, u8>) -> BoxG
 #[test]
 fn correct_dict_holds() {
     stateful(Dict::default, |_| std::collections::BTreeMap::new(), dict_actions())
-        .action_count(0, 30)
         .seed(3)
-        .runs(400)
         .run();
 }
 
@@ -175,9 +186,9 @@ fn overwrite_bug_shrinks_to_two_puts_same_key() {
         |_| std::collections::BTreeMap::new(),
         dict_actions(),
     )
-    .action_count(0, 30)
+    .action_count(0, MAX_ACTIONS)
     .seed(4)
-    .runs(600)
+    .runs(BUG_HUNT_RUNS)
     .check()
     .unwrap_err();
 
@@ -244,9 +255,9 @@ fn list_actions() -> impl Fn(&List, &List) -> BoxGen<Action<List, List>> {
 #[test]
 fn state_dependent_set_bug_shrinks_to_minimum() {
     let failure = stateful(List::new, |_| List::new(), list_actions())
-        .action_count(0, 25)
+        .action_count(0, MAX_ACTIONS)
         .seed(5)
-        .runs(800)
+        .runs(BUG_HUNT_RUNS)
         .check()
         .unwrap_err();
     assert_eq!(
