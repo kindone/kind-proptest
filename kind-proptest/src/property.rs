@@ -107,6 +107,14 @@ impl<T: Debug> std::fmt::Display for PropertyFailure<T> {
     }
 }
 
+/// Default number of generated values a property is checked against.
+pub const DEFAULT_RUNS: usize = 200;
+
+/// Default ceiling on shrink steps before the runner reports the simplest
+/// counterexample found so far. Exposed so tests can assert "shrinking finished
+/// within the budget" against the real default rather than a copied literal.
+pub const DEFAULT_MAX_SHRINK_STEPS: usize = 100_000;
+
 /// Property configuration.
 #[derive(Clone, Debug)]
 pub struct Property {
@@ -118,9 +126,9 @@ pub struct Property {
 impl Default for Property {
     fn default() -> Self {
         Property {
-            runs: 200,
+            runs: DEFAULT_RUNS,
             seed: None,
-            max_shrink_steps: 100_000,
+            max_shrink_steps: DEFAULT_MAX_SHRINK_STEPS,
         }
     }
 }

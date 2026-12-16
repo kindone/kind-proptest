@@ -11,6 +11,8 @@
 //! | reachability | every valid simpler value is somewhere in the tree          |
 //! | minimality   | the shrunk result has no failing one-step simplification    |
 
+mod common;
+use common::SWEEP_SEEDS;
 use kind_proptest::prelude::*;
 use kind_proptest::shrinker::integral::shrink_integral;
 use kind_proptest::shrinker::listlike::shrink_vector;
@@ -18,6 +20,19 @@ use kind_proptest::shrinker::string::shrink_string;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
+// --- Execution budgets ------------------------------------------------------
+// Random shrink-trees walked per contract. Each run fully enumerates one tree,
+// and the helper generators below use deliberately *small* domains (short
+// lengths, tiny value ranges) so that 2^len subset enumeration and whole-tree
+// walks stay cheap. Keeping the domains small is what makes exhaustive
+// comparison against a hand-computed oracle tractable.
+const TREE_SAMPLES: usize = 100;
+// The minimality sweeps assert only on runs that actually produce a
+// counterexample, so they sample more widely to collect enough failing cases.
+const MINIMALITY_SAMPLES: usize = 300;
+
+/// Upper bound on nodes any walk will visit. Not a contract — a safety valve so
+/// a shrinker bug that made a tree blow up fails loudly instead of hanging.
 const NODE_BUDGET: usize = 2_000_000;
 
 /// Walks the whole tree, checking `step(parent, child)` on every edge. A strict
@@ -145,7 +160,7 @@ fn list_removal_tree_holds_each_subsequence_exactly_once() {
         let n = *n;
         move |min| (n, *min)
     }));
-    Property::new().seed(1).runs(100).run(input, |(n, min)| {
+    Property::new().seed(1).runs(TREE_SAMPLES).run(input, |(n, min)| {
         let v: Vec<u8> = (1..=*n as u8).collect();
         let mut seen = walk(&list_tree(&v, *min, false), &strictly_simpler_list);
         assert_eq!(seen[0], v, "root is the generated value");
@@ -158,7 +173,7 @@ fn list_removal_tree_holds_each_subsequence_exactly_once() {
 
 #[test]
 fn list_tree_reaches_exactly_the_valid_simplifications() {
-    Property::new().seed(2).runs(60).run(list_and_min(3, 3), |(v, min)| {
+    Property::new().seed(2).runs(TREE_SAMPLES).run(list_and_min(3, 3), |(v, min)| {
         let seen = walk_distinct(&list_tree(v, *min, true), &strictly_simpler_list);
         assert_eq!(seen, all_simplifications(v, *min));
     });
@@ -166,7 +181,7 @@ fn list_tree_reaches_exactly_the_valid_simplifications() {
 
 #[test]
 fn list_nodes_offer_every_element_shrink() {
-    Property::new().seed(3).runs(100).run(list_and_min(4, 6), |(v, min)| {
+    Property::new().seed(3).runs(TREE_SAMPLES).run(list_and_min(4, 6), |(v, min)| {
         let root = list_tree(v, *min, true);
         // check the root and its children (which include non-leaf removals)
         for node in std::iter::once(root.clone()).chain(root.shrinks()) {
@@ -201,7 +216,7 @@ fn string_tree(n: usize, min: usize) -> (String, Shrinkable<String>) {
 
 #[test]
 fn string_tree_reaches_exactly_the_valid_substrings() {
-    Property::new().seed(4).runs(100).run(len_and_min(), |(n, min)| {
+    Property::new().seed(4).runs(TREE_SAMPLES).run(len_and_min(), |(n, min)| {
         let (s, tree) = string_tree(*n, *min);
         let seen: BTreeSet<String> = walk(&tree, &any_step).into_iter().collect();
         let want: BTreeSet<String> = (0..=s.len())
@@ -215,7 +230,7 @@ fn string_tree_reaches_exactly_the_valid_substrings() {
 
 #[test]
 fn string_tree_only_gets_shorter() {
-    Property::new().seed(4).runs(100).run(len_and_min(), |(n, min)| {
+    Property::new().seed(4).runs(TREE_SAMPLES).run(len_and_min(), |(n, min)| {
         let (_, tree) = string_tree(*n, *min);
         let shorter = |p: &String, c: &String| c.len() < p.len() && p.contains(c.as_str());
         walk(&tree, &shorter);
@@ -227,7 +242,7 @@ fn string_tree_only_gets_shorter() {
 #[test]
 fn set_tree_holds_each_valid_subset_exactly_once() {
     let input = tuple((int_range(0u64, u64::MAX), int_range(0usize, 4)));
-    Property::new().seed(5).runs(100).run(input, |(seed, min)| {
+    Property::new().seed(5).runs(TREE_SAMPLES).run(input, |(seed, min)| {
         let g = btree_set_of(int_range(0u8, 30), *min, 6);
         let tree = g.generate(&mut Random::new(*seed));
         let root: Vec<u8> = tree.value().iter().copied().collect();
@@ -264,7 +279,7 @@ fn map_tree(seed: u64, min: usize) -> Shrinkable<Map> {
 
 #[test]
 fn map_tree_is_bounded_and_reaches_submaps_and_smaller_values() {
-    Property::new().seed(6).runs(60).run(seed_and_min(), |(seed, min)| {
+    Property::new().seed(6).runs(TREE_SAMPLES).run(seed_and_min(), |(seed, min)| {
         let tree = map_tree(*seed, *min);
         let root = tree.value().clone();
         let seen: BTreeSet<Map> = walk_distinct(&tree, &any_step);
@@ -286,7 +301,7 @@ fn map_tree_is_bounded_and_reaches_submaps_and_smaller_values() {
 
 #[test]
 fn map_tree_always_progresses() {
-    Property::new().seed(6).runs(60).run(seed_and_min(), |(seed, min)| {
+    Property::new().seed(6).runs(TREE_SAMPLES).run(seed_and_min(), |(seed, min)| {
         walk_distinct(&map_tree(*seed, *min), &simpler_map);
     });
 }
@@ -318,7 +333,7 @@ fn chain_and_min() -> BoxGen<(Vec<i32>, usize)> {
 fn aggregate_tree_always_progresses() {
     let measure = |v: &Vec<i32>| (v.len(), v.last().map(|x| x.unsigned_abs()).unwrap_or(0));
     let step = move |p: &Vec<i32>, c: &Vec<i32>| measure(c) < measure(p);
-    Property::new().seed(21).runs(80).run(chain_and_min(), move |(v, min)| {
+    Property::new().seed(21).runs(TREE_SAMPLES).run(chain_and_min(), move |(v, min)| {
         walk_distinct(&aggregate_tree(v, *min), &step);
     });
 }
@@ -329,7 +344,7 @@ fn aggregate_tree_always_progresses() {
 /// interior element is dropped or altered.
 #[test]
 fn aggregate_tree_keeps_every_prefix_element_fixed() {
-    Property::new().seed(22).runs(80).run(chain_and_min(), |(v, min)| {
+    Property::new().seed(22).runs(TREE_SAMPLES).run(chain_and_min(), |(v, min)| {
         for node in walk_distinct(&aggregate_tree(v, *min), &any_step) {
             assert!(node.len() >= *min && node.len() <= v.len(), "{node:?}");
             if !node.is_empty() {
@@ -359,7 +374,7 @@ fn for_shrunk_lists(check: impl Fn(u8, u32, &[u8])) {
     use std::cell::Cell;
     let failures = Cell::new(0u32);
     let input = tuple((int_range(0u64, u64::MAX), int_range(0u8, 3), int_range(0u32, 100)));
-    Property::new().seed(7).runs(300).run(input, |(seed, kind, k)| {
+    Property::new().seed(7).runs(MINIMALITY_SAMPLES).run(input, |(seed, kind, k)| {
         let inner = Property::new().seed(*seed);
         let list = vec_of(int_range(0u8, 50), 0, 8);
         if let Err(failure) = inner.check(list, |v| !fails(*kind, *k, v)) {
@@ -399,7 +414,7 @@ fn shrunk_string_cannot_be_trimmed_at_either_end() {
     use std::cell::Cell;
     let checked = Cell::new(0u32);
     let input = tuple((int_range(0u64, u64::MAX), int_range(0u8, 2), int_range(0u32, 100)));
-    Property::new().seed(8).runs(300).run(input, |(seed, kind, k)| {
+    Property::new().seed(8).runs(MINIMALITY_SAMPLES).run(input, |(seed, kind, k)| {
         // failing predicates over strings made of a, b and c
         let fails = |s: &str| match kind {
             0 => s.len() as u32 >= k % 7,
@@ -424,7 +439,7 @@ fn shrunk_tuple_has_no_lowerable_component() {
     use std::cell::Cell;
     let checked = Cell::new(0u32);
     let input = tuple((int_range(0u64, u64::MAX), int_range(0u8, 2), int_range(0u32, 60)));
-    Property::new().seed(9).runs(300).run(input, |(seed, kind, k)| {
+    Property::new().seed(9).runs(MINIMALITY_SAMPLES).run(input, |(seed, kind, k)| {
         // predicates that couple the components
         let fails = |a: u8, b: u8, c: u8| match kind {
             0 => a as u32 > b as u32 + k,
@@ -452,16 +467,19 @@ fn shrunk_tuple_has_no_lowerable_component() {
 
 #[test]
 fn shrunk_nested_list_is_minimal() {
+    // The bug: "fewer than MIN_TOTAL elements in total". The simplest failure is
+    // therefore exactly MIN_TOTAL elements, each inner list non-empty, all zeros.
+    const MIN_TOTAL: usize = 4;
     // needs both outer and inner removals and then value shrinks
     let mut checked = 0u32;
-    for seed in 0..30 {
+    for seed in 0..SWEEP_SEEDS {
         let g = vec_of(vec_of(int_range(0u8, 100), 0, 5), 0, 5);
         let result = Property::new()
             .seed(seed)
-            .check(g, |v| v.iter().map(|x| x.len()).sum::<usize>() < 4);
+            .check(g, |v| v.iter().map(|x| x.len()).sum::<usize>() < MIN_TOTAL);
         if let Err(f) = result {
             checked += 1;
-            assert_eq!(f.shrunk.iter().map(|x| x.len()).sum::<usize>(), 4, "{:?}", f.shrunk);
+            assert_eq!(f.shrunk.iter().map(|x| x.len()).sum::<usize>(), MIN_TOTAL, "{:?}", f.shrunk);
             assert!(f.shrunk.iter().all(|x| !x.is_empty()), "{:?}", f.shrunk);
             assert!(f.shrunk.iter().flatten().all(|x| *x == 0), "{:?}", f.shrunk);
         }
@@ -474,16 +492,21 @@ fn shrunk_nested_list_is_minimal() {
 /// one-element-at-a-time sweep left such lists only partly shrunk.
 #[test]
 fn long_list_of_large_values_shrinks_fully_within_budget() {
-    let n = 200;
+    // Long enough and valued high enough that the old one-element-at-a-time
+    // sweep ran out of shrink budget before reaching the minimum; whole-list
+    // lockstep shrinking must still finish.
+    const LIST_LEN: usize = 200;
+    const LARGE_VALUE_CAP: u32 = 1_000_000;
+
     // Fixed length (min == max): no removals, so only element-wise shrinking
     // can minimise the counterexample.
-    let gen = vec_of(int_range(0u32, 1_000_000), n, n);
+    let gen = vec_of(int_range(0u32, LARGE_VALUE_CAP), LIST_LEN, LIST_LEN);
     let failure = Property::new()
         .seed(123)
         .check(gen, |v| v.iter().all(|&x| x == 0))
-        .expect_err("a random length-200 list is not all zeros");
+        .expect_err("a random long list is not all zeros");
     let shrunk: &Vec<u32> = &failure.shrunk;
-    assert_eq!(shrunk.len(), n, "length is fixed at {n}");
+    assert_eq!(shrunk.len(), LIST_LEN, "length is fixed at {LIST_LEN}");
     // Minimal failing value: exactly one element is 1, the rest 0.
     assert_eq!(
         shrunk.iter().filter(|&&x| x != 0).count(),
@@ -492,7 +515,7 @@ fn long_list_of_large_values_shrinks_fully_within_budget() {
     );
     assert_eq!(shrunk.iter().copied().max().unwrap(), 1, "the one nonzero is 1");
     assert!(
-        failure.shrink_steps < 100_000,
+        failure.shrink_steps < DEFAULT_MAX_SHRINK_STEPS,
         "exhausted the shrink-step budget: {} steps",
         failure.shrink_steps
     );

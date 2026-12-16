@@ -46,7 +46,9 @@ pub mod prelude {
         ascii_char, ascii_string, char_range, string_of, unicode_char, unicode_string,
     };
     pub use crate::generator::vector::vec_of;
-    pub use crate::property::{for_all, Property, PropertyFailure, PropertyResult};
+    pub use crate::property::{
+        for_all, Property, PropertyFailure, PropertyResult, DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
+    };
     pub use crate::random::Random;
     pub use crate::shrinkable::Shrinkable;
     pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};
