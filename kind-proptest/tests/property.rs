@@ -13,11 +13,17 @@ mod common;
 use common::{FREQ_DRAWS, REACH_DRAWS, SWEEP_SEEDS};
 use kind_proptest::prelude::*;
 
+// A passing property, expressed with the playbook's paired idiom (guideline 06):
+// one predicate — integer addition commutes — driven by both runners. `matrix!`
+// pins the overflow corners that a random i32 pair reaches only vanishingly
+// rarely; `run` explores the rest of the domain. Together they give fixed
+// guarantees and open exploration from a single definition, which is stronger
+// than pinning a seed to "capture" the interesting cases.
 #[test]
-fn passing_property_passes() {
-    for_all(zip(integral::<i32>(), integral::<i32>()), |(a, b)| {
-        a.wrapping_add(*b) == b.wrapping_add(*a)
-    });
+fn addition_commutes_on_corners_and_under_exploration() {
+    let commutes = |&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a);
+    matrix!(Property::new(), &commutes, [0, 1, -1, i32::MIN, i32::MAX], [0, 1, -1, i32::MIN, i32::MAX]);
+    Property::new().run(tuple((integral::<i32>(), integral::<i32>())), &commutes);
 }
 
 #[test]
