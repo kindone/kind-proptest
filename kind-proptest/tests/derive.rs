@@ -2,6 +2,14 @@
 
 use kind_proptest::prelude::*;
 
+mod common;
+use common::{FREQ_DRAWS, REACH_DRAWS, SWEEP_SEEDS, WIDE_SWEEP_SEEDS};
+
+/// A field "varies widely" if it takes at least this many distinct values over
+/// `REACH_DRAWS` draws — far below the range it should actually span, so it
+/// only fails if a field is fixed or barely moving.
+const MANY_DISTINCT: usize = 1_000;
+
 #[derive(Debug, Clone, PartialEq, Arbitrary)]
 struct Point {
     x: i32,
@@ -38,18 +46,24 @@ fn named_struct_fields_are_generated_independently() {
     // Stronger than "it generates": both fields vary over their full signed
     // range and every sign combination appears, so the derive wires each field
     // to its own generator rather than, say, correlating or fixing one.
+    const SIGN_COMBINATIONS: usize = 4; // (±x, ±y)
     let mut rng = Random::new(1);
     let g = Point::arbitrary();
     let (mut xs, mut ys) = (std::collections::HashSet::new(), std::collections::HashSet::new());
     let mut signs = std::collections::HashSet::new();
-    for _ in 0..2000 {
+    for _ in 0..REACH_DRAWS {
         let p = g.generate(&mut rng).value().clone();
         xs.insert(p.x);
         ys.insert(p.y);
         signs.insert((p.x >= 0, p.y >= 0));
     }
-    assert!(xs.len() > 1000 && ys.len() > 1000, "fields not varying: {} / {}", xs.len(), ys.len());
-    assert_eq!(signs.len(), 4, "not all sign combinations appeared: {signs:?}");
+    assert!(
+        xs.len() > MANY_DISTINCT && ys.len() > MANY_DISTINCT,
+        "fields not varying: {} / {}",
+        xs.len(),
+        ys.len()
+    );
+    assert_eq!(signs.len(), SIGN_COMBINATIONS, "not all sign combinations appeared: {signs:?}");
 }
 
 #[test]
@@ -67,15 +81,17 @@ fn named_struct_shrinks_each_field_toward_zero() {
 fn tuple_struct_fields_reach_type_extremes() {
     // Both tuple-struct fields reach near both ends of u8 — the per-field
     // generators cover the type range, not just a narrow band.
+    // "near an end" = within this margin of u8::MIN / u8::MAX.
+    const END_MARGIN: u8 = 8;
     let mut rng = Random::new(2);
     let g = Pair::arbitrary();
     let (mut lo0, mut hi0, mut lo1, mut hi1) = (false, false, false, false);
-    for _ in 0..3000 {
+    for _ in 0..REACH_DRAWS {
         let p = g.generate(&mut rng).value().clone();
-        lo0 |= p.0 < 8;
-        hi0 |= p.0 > 247;
-        lo1 |= p.1 < 8;
-        hi1 |= p.1 > 247;
+        lo0 |= p.0 < END_MARGIN;
+        hi0 |= p.0 > u8::MAX - END_MARGIN;
+        lo1 |= p.1 < END_MARGIN;
+        hi1 |= p.1 > u8::MAX - END_MARGIN;
     }
     assert!(lo0 && hi0 && lo1 && hi1, "a field never reached an extreme");
 }
@@ -96,28 +112,30 @@ fn single_field_struct_covers_its_range() {
     let g = Id::arbitrary();
     let mut seen = std::collections::HashSet::new();
     let mut saw_large = false;
-    for _ in 0..2000 {
+    for _ in 0..REACH_DRAWS {
         let v = g.generate(&mut rng).value().v;
         seen.insert(v);
         saw_large |= v > u64::MAX / 2;
     }
-    assert!(seen.len() > 1000, "single field barely varies: {}", seen.len());
+    assert!(seen.len() > MANY_DISTINCT, "single field barely varies: {}", seen.len());
     assert!(saw_large, "single u64 field never reached the upper half of its range");
 }
 
 #[test]
 fn generic_struct_composes_and_inner_value_varies() {
+    // The inner u8 should cover a good fraction of its 256 values.
+    const U8_SPREAD: usize = 128;
     let mut rng = Random::new(5);
     let g = <Wrap<u8>>::arbitrary();
     let mut seen = std::collections::HashSet::new();
-    for _ in 0..1000 {
+    for _ in 0..REACH_DRAWS {
         seen.insert(g.generate(&mut rng).value().0);
     }
-    assert!(seen.len() > 50, "generic inner value barely varies: {}", seen.len());
+    assert!(seen.len() > U8_SPREAD, "generic inner value barely varies: {}", seen.len());
     // and composes through another Arbitrary container
     let mut saw_nonempty = false;
     let gg = <Wrap<Vec<bool>>>::arbitrary();
-    for _ in 0..200 {
+    for _ in 0..REACH_DRAWS {
         saw_nonempty |= !gg.generate(&mut rng).value().0.is_empty();
     }
     assert!(saw_nonempty, "Wrap<Vec<bool>> never produced a non-empty inner vec");
@@ -127,7 +145,7 @@ fn generic_struct_composes_and_inner_value_varies() {
 fn nested_struct_generates_within_bounds() {
     let mut rng = Random::new(6);
     let g = Outer::arbitrary();
-    for _ in 0..100 {
+    for _ in 0..REACH_DRAWS {
         let o = g.generate(&mut rng).value().clone();
         assert!(o.tags.len() <= DEFAULT_MAX_LEN);
         assert!(o.name.chars().count() <= DEFAULT_MAX_LEN);
@@ -157,9 +175,16 @@ fn derived_generator_usable_with_for_all() {
 // Field attribute: #[proptest(gen = ...)] override
 // ---------------------------------------------------------------------------
 
+// The override domains, named once so the generator and the assertion that
+// checks it can never drift apart.
+const RANGED_LO: i32 = 1;
+const RANGED_HI: i32 = 10;
+const BOUNDED_LO: u32 = 100;
+const BOUNDED_HI: u32 = 200;
+
 #[derive(Debug, Clone, PartialEq, Arbitrary)]
 struct Ranged {
-    #[proptest(gen = int_range(1i32, 10))]
+    #[proptest(gen = int_range(RANGED_LO, RANGED_HI))]
     a: i32,
     b: i32,
 }
@@ -167,7 +192,7 @@ struct Ranged {
 #[derive(Debug, Clone, PartialEq, Arbitrary)]
 enum Tagged {
     Plain(u32),
-    Bounded(#[proptest(gen = int_range(100u32, 200))] u32),
+    Bounded(#[proptest(gen = int_range(BOUNDED_LO, BOUNDED_HI))] u32),
 }
 
 #[test]
@@ -177,10 +202,10 @@ fn field_gen_override_constrains_generation() {
     let mut rng = Random::new(1);
     let g = Ranged::arbitrary();
     let mut saw_wide_b = false;
-    for _ in 0..1000 {
+    for _ in 0..REACH_DRAWS {
         let r = g.generate(&mut rng).value().clone();
-        assert!((1..=10).contains(&r.a), "override domain violated: {r:?}");
-        saw_wide_b |= !(1..=10).contains(&r.b);
+        assert!((RANGED_LO..=RANGED_HI).contains(&r.a), "override domain violated: {r:?}");
+        saw_wide_b |= !(RANGED_LO..=RANGED_HI).contains(&r.b);
     }
     assert!(saw_wide_b, "sibling field should use the full i32 range");
 }
@@ -206,12 +231,15 @@ fn field_gen_override_shrinks_within_its_domain() {
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Handle(u32);
 
+// The pinned value, named once so the attribute and the assertion agree.
+const PINNED_VALUE: u64 = 42;
+
 #[derive(Debug, Clone, PartialEq, Arbitrary)]
 struct Partial {
     tested: i32,
     #[proptest(default)]
     tags: Vec<u8>, // always empty
-    #[proptest(default = 42u64)]
+    #[proptest(default = PINNED_VALUE)]
     pinned: u64,
     #[proptest(default)]
     handle: Handle, // not Arbitrary — allowed because it is pinned
@@ -223,10 +251,10 @@ fn pinned_fields_are_constant_and_need_no_arbitrary() {
     let g = Partial::arbitrary();
     let mut saw_varied_tested = false;
     let first = g.generate(&mut rng).value().tested;
-    for _ in 0..1000 {
+    for _ in 0..REACH_DRAWS {
         let p = g.generate(&mut rng).value().clone();
         assert!(p.tags.is_empty(), "default field was generated: {p:?}");
-        assert_eq!(p.pinned, 42, "default = EXPR not honoured: {p:?}");
+        assert_eq!(p.pinned, PINNED_VALUE, "default = EXPR not honoured: {p:?}");
         assert_eq!(p.handle, Handle(0), "default handle not honoured: {p:?}");
         saw_varied_tested |= p.tested != first;
     }
@@ -243,13 +271,15 @@ fn pinned_fields_do_not_shrink() {
         .unwrap_err();
     assert_eq!(failure.shrunk.tested, 0, "generated field should minimise");
     assert!(failure.shrunk.tags.is_empty());
-    assert_eq!(failure.shrunk.pinned, 42, "pinned field must not shrink toward 0");
+    assert_eq!(failure.shrunk.pinned, PINNED_VALUE, "pinned field must not shrink toward 0");
     assert_eq!(failure.shrunk.handle, Handle(0));
 }
 
+const ALL_PINNED_A: u8 = 7;
+
 #[derive(Debug, Clone, PartialEq, Arbitrary)]
 struct AllPinned {
-    #[proptest(default = 7u8)]
+    #[proptest(default = ALL_PINNED_A)]
     a: u8,
     #[proptest(default)]
     b: String,
@@ -259,7 +289,7 @@ struct AllPinned {
 fn all_fields_pinned_is_a_constant_generator() {
     let mut rng = Random::new(3);
     let v = AllPinned::arbitrary().generate(&mut rng).value().clone();
-    assert_eq!(v, AllPinned { a: 7, b: String::new() });
+    assert_eq!(v, AllPinned { a: ALL_PINNED_A, b: String::new() });
 }
 
 // A marker type that is deliberately NOT Arbitrary.
@@ -303,18 +333,21 @@ enum Gated {
 
 #[test]
 fn variant_weights_bias_selection() {
-    // Spec: a 9:1 weighting makes the heavy variant appear ~90% of the time.
+    // `Biased` weights Common:Rare = 9:1, so Common should appear 9/10 of the
+    // time. The tolerance is the acceptance band for FREQ_DRAWS samples (well
+    // outside sampling error, tight enough to catch a mis-wired weight).
+    const EXPECTED_COMMON: f64 = 9.0 / 10.0;
+    const TOLERANCE: f64 = 0.03;
     let mut rng = Random::new(1);
     let g = Biased::arbitrary();
-    let n = 20_000;
     let mut common = 0;
-    for _ in 0..n {
+    for _ in 0..FREQ_DRAWS {
         if *g.generate(&mut rng).value() == Biased::Common {
             common += 1;
         }
     }
-    let frac = common as f64 / n as f64;
-    assert!((0.87..0.93).contains(&frac), "expected ~0.9 Common, got {frac}");
+    let frac = common as f64 / FREQ_DRAWS as f64;
+    assert!((frac - EXPECTED_COMMON).abs() < TOLERANCE, "expected ~0.9 Common, got {frac}");
 }
 
 #[derive(Debug, Clone, Arbitrary)]
@@ -335,24 +368,26 @@ fn variant_weights_apply_to_recursive_enums() {
             Deep::More(inner) => 1 + depth(inner),
         }
     }
+    // Well above the ~1.0 uniform mean, and below the ~4 this 1:4 (Stop:More)
+    // weighting targets — a loose lower bound that only the weighting satisfies.
+    const MIN_MEAN_DEPTH: f64 = 2.0;
     let g = Deep::arbitrary();
     let mut total = 0usize;
-    let n = 4000;
-    for seed in 0..n {
+    for seed in 0..FREQ_DRAWS as u64 {
         let mut rng = Random::new(seed);
         let d = depth(g.generate(&mut rng).value());
         assert!(d <= RECURSION_SIZE_BUDGET, "recursive value exceeded budget: {d}");
         total += d;
     }
-    let mean = total as f64 / n as f64;
-    assert!(mean > 2.0, "4:1 recursive weight should give a mean depth > 2, got {mean}");
+    let mean = total as f64 / FREQ_DRAWS as f64;
+    assert!(mean > MIN_MEAN_DEPTH, "4:1 recursive weight should give a mean depth > 2, got {mean}");
 }
 
 #[test]
 fn zero_weight_variant_is_never_generated() {
     let mut rng = Random::new(2);
     let g = Gated::arbitrary();
-    for _ in 0..10_000 {
+    for _ in 0..FREQ_DRAWS {
         assert_ne!(*g.generate(&mut rng).value(), Gated::Off, "zero-weight variant was generated");
     }
 }
@@ -362,9 +397,9 @@ fn field_gen_override_on_enum_variant() {
     let mut rng = Random::new(3);
     let g = Tagged::arbitrary();
     let mut saw_bounded = false;
-    for _ in 0..1000 {
+    for _ in 0..REACH_DRAWS {
         if let Tagged::Bounded(x) = g.generate(&mut rng).value() {
-            assert!((100..=200).contains(x), "variant override domain violated: {x}");
+            assert!((BOUNDED_LO..=BOUNDED_HI).contains(x), "variant override domain violated: {x}");
             saw_bounded = true;
         }
     }
@@ -399,13 +434,14 @@ enum Holder<T> {
 
 #[test]
 fn fieldless_enum_covers_all_variants() {
+    const COLOR_VARIANTS: usize = 3; // Red, Green, Blue
     let mut rng = Random::new(1);
     let g = Color::arbitrary();
     let mut seen = std::collections::HashSet::new();
-    for _ in 0..200 {
+    for _ in 0..REACH_DRAWS {
         seen.insert(g.generate(&mut rng).value().clone());
     }
-    assert_eq!(seen.len(), 3, "all three variants should appear: {seen:?}");
+    assert_eq!(seen.len(), COLOR_VARIANTS, "all three variants should appear: {seen:?}");
 }
 
 #[test]
@@ -413,7 +449,7 @@ fn data_enum_generates_every_variant_shape() {
     let mut rng = Random::new(2);
     let g = Shape::arbitrary();
     let (mut dot, mut circle, mut rect, mut line) = (false, false, false, false);
-    for _ in 0..400 {
+    for _ in 0..REACH_DRAWS {
         match g.generate(&mut rng).value().clone() {
             Shape::Dot => dot = true,
             Shape::Circle(_) => circle = true,
@@ -426,14 +462,18 @@ fn data_enum_generates_every_variant_shape() {
 
 #[test]
 fn enum_shrinks_within_the_chosen_variant() {
-    // Fails whenever a Circle's radius is >= 50. The failing variant is kept
-    // (one_of does not shrink across variants) but its field minimises to 50.
+    // Fails whenever a Circle's radius is >= the bug threshold. The failing
+    // variant is kept (one_of does not shrink across variants) but its field
+    // minimises to the threshold.
+    const CIRCLE_BUG_RADIUS: u8 = 50;
     let failure = Property::new()
         .seed(3)
-        .runs(2000)
-        .check(Shape::arbitrary(), |s| !matches!(s, Shape::Circle(r) if *r >= 50))
+        .check(
+            Shape::arbitrary(),
+            |s| !matches!(s, Shape::Circle(r) if *r >= CIRCLE_BUG_RADIUS),
+        )
         .unwrap_err();
-    assert_eq!(*failure.shrunk, Shape::Circle(50));
+    assert_eq!(*failure.shrunk, Shape::Circle(CIRCLE_BUG_RADIUS));
 }
 
 // --- Shrink-tree contract: variant stability + progress -------------------
@@ -496,11 +536,14 @@ fn walk_edges<T: Clone + Eq + std::hash::Hash + 'static>(
 #[test]
 fn enum_shrink_tree_keeps_variant_and_makes_progress() {
     use std::mem::discriminant;
+    // Safety cap on the distinct-value walk; the trees here are tiny, so this
+    // only guards against an accidental explosion, it is not an expected size.
+    const WALK_NODE_CAP: usize = 500_000;
     let g = Small::arbitrary();
-    for seed in 0..200u64 {
+    for seed in 0..SWEEP_SEEDS {
         let mut rng = Random::new(seed);
         let root = g.generate(&mut rng);
-        walk_edges(&root, 500_000, &|parent, child| {
+        walk_edges(&root, WALK_NODE_CAP, &|parent, child| {
             assert_eq!(
                 discriminant(parent),
                 discriminant(child),
@@ -535,7 +578,7 @@ fn always_failing_minimises_to_each_variant_zero() {
         Shape::Line(0, 0),
     ];
     let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
-    for seed in 0..300u64 {
+    for seed in 0..WIDE_SWEEP_SEEDS {
         let failure = Property::new()
             .seed(seed)
             .check(Shape::arbitrary(), |_s| false)
@@ -570,7 +613,7 @@ fn enum_minimises_when_nested_in_a_struct() {
         Shape::Rect { w: 0, h: 0 },
         Shape::Line(0, 0),
     ];
-    for seed in 0..100u64 {
+    for seed in 0..SWEEP_SEEDS {
         let failure = Property::new()
             .seed(seed)
             .check(HasShape::arbitrary(), |_s| false)
@@ -591,7 +634,7 @@ fn generic_enum_reaches_every_variant_and_composes() {
     let mut rng = Random::new(4);
     let g = <Holder<u8>>::arbitrary();
     let (mut empty, mut one, mut two) = (false, false, false);
-    for _ in 0..1000 {
+    for _ in 0..REACH_DRAWS {
         match g.generate(&mut rng).value().clone() {
             Holder::Empty => empty = true,
             Holder::One(_) => one = true,
@@ -615,7 +658,7 @@ fn recursive_enum_constructs_and_terminates() {
     }
     let mut rng = Random::new(5);
     let g = List::arbitrary();
-    for _ in 0..100 {
+    for _ in 0..REACH_DRAWS {
         let _ = g.generate(&mut rng).value().clone();
     }
 }
@@ -663,7 +706,7 @@ fn branch_heavy_recursive_enum_terminates() {
         }
     }
     let g = Tree::arbitrary();
-    for seed in 0..500u64 {
+    for seed in 0..WIDE_SWEEP_SEEDS {
         let mut rng = Random::new(seed);
         let n = leaves(g.generate(&mut rng).value());
         // at most BUDGET internal Node choices => at most BUDGET + 1 leaves
@@ -678,7 +721,7 @@ fn recursive_generation_is_size_bounded() {
     // diverges or overflows the stack.
     let g = Chain::arbitrary();
     let mut saw_recursion = false;
-    for seed in 0..1000u64 {
+    for seed in 0..WIDE_SWEEP_SEEDS {
         let mut rng = Random::new(seed);
         let len = chain_len(g.generate(&mut rng).value());
         assert!(len <= RECURSION_SIZE_BUDGET, "generated chain too long: {len}");
@@ -692,7 +735,7 @@ fn recursive_enum_collapses_to_the_shortest_counterexample() {
     // Spec: a property failing on any non-base value minimises to the smallest
     // recursive value — the base case is offered as the first shrink, so the
     // structure collapses toward it instead of only shrinking its fields.
-    for seed in 0..50u64 {
+    for seed in 0..SWEEP_SEEDS {
         let failure = Property::new()
             .seed(seed)
             .check(Chain::arbitrary(), |c| matches!(c, Chain::End))
@@ -709,7 +752,7 @@ fn recursive_enum_collapses_to_the_shortest_counterexample() {
 fn recursive_enum_minimises_length_and_values() {
     // Spec: when the minimal counterexample has length 2, shrinking drives both
     // the structure (down to exactly two links) and every field (to zero).
-    for seed in 0..50u64 {
+    for seed in 0..SWEEP_SEEDS {
         let failure = Property::new()
             .seed(seed)
             .check(Chain::arbitrary(), |c| chain_len(c) < 2)
