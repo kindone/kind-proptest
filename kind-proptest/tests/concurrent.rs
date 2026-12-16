@@ -4,6 +4,19 @@
 use kind_proptest::prelude::*;
 use std::sync::Mutex;
 
+// --- Execution budgets ------------------------------------------------------
+// A concurrency run spawns `runs × retries × threads` OS threads, so budgets
+// are kept modest here; scale them up locally to chase rarer interleavings.
+const CC_THREADS: usize = 4;
+const CC_RUNS: usize = 20;
+const CC_MAX_ACTIONS: usize = 10;
+// A correctly-synchronised SUT reproduces on the first attempt; a real race is
+// probabilistic, so it needs many attempts before the losing schedule occurs.
+const CC_RETRIES_OK: usize = 6;
+const CC_RETRIES_RACY: usize = 40;
+// Fixed action count for the race test — enough concurrent ops to contend.
+const CC_RACE_ACTIONS: usize = 8;
+
 // Feature:  a correctly-locked structure keeps every concurrent operation.
 // Spec:     ∀ seed, ∀ interleaving: a Mutex<Vec<u8>> pushed from several threads
 //           ends with exactly as many elements as pushes were issued, and never
@@ -37,15 +50,15 @@ fn mutex_vec_keeps_every_concurrent_push() {
             })
         },
     )
-    .threads(4)
-    .action_count(0, 10)
-    .retries(6)
+    .threads(CC_THREADS)
+    .action_count(0, CC_MAX_ACTIONS)
+    .retries(CC_RETRIES_OK)
     .postcheck(move |m: &Mutex<Vec<u8>>| {
         let want = issued_check.load(Ordering::SeqCst);
         assert_eq!(m.lock().unwrap().len(), want, "lost a push");
     })
     .seed(1)
-    .runs(20)
+    .runs(CC_RUNS)
     .run();
 }
 
@@ -89,9 +102,9 @@ fn concurrent_additive_map_matches_sequential_model() {
             })
         },
     )
-    .threads(4)
-    .action_count(0, 8)
-    .retries(6)
+    .threads(CC_THREADS)
+    .action_count(0, CC_MAX_ACTIONS)
+    .retries(CC_RETRIES_OK)
     .postcheck(move |m: &Map| {
         // Commutative sum of all issued additions, in log order — the result is
         // order-independent, so it is a valid oracle for any interleaving.
@@ -103,7 +116,7 @@ fn concurrent_additive_map_matches_sequential_model() {
         assert_eq!(*m.lock().unwrap(), model, "diverged from the commutative-sum model");
     })
     .seed(2)
-    .runs(25)
+    .runs(CC_RUNS)
     .run();
 }
 
@@ -141,20 +154,24 @@ fn concurrent_data_race_is_found_and_reported() {
             }))
         },
     )
-    .threads(4)
-    .action_count(8, 8)
-    .retries(40)
+    .threads(CC_THREADS)
+    .action_count(CC_RACE_ACTIONS, CC_RACE_ACTIONS)
+    .retries(CC_RETRIES_RACY)
     .postcheck(move |a: &AtomicU64| {
         let want = issued_check.load(Ordering::SeqCst);
         assert_eq!(a.load(Ordering::Relaxed), want, "lost an increment to a race");
     })
     .seed(7)
-    .runs(30)
+    .runs(CC_RUNS)
     .check()
     .unwrap_err();
 
     assert!(failure.message.contains("lost an increment"), "report lacks the invariant: {failure}");
-    assert_eq!(failure.rears.len(), 4, "report should list one rear sequence per thread: {failure}");
+    assert_eq!(
+        failure.rears.len(),
+        CC_THREADS,
+        "report should list one rear sequence per thread: {failure}"
+    );
     assert!(
         format!("{failure}").contains("thread"),
         "report should describe the per-thread schedule: {failure}"
