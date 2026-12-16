@@ -49,6 +49,7 @@ pub mod prelude {
     pub use crate::property::{
         for_all, Property, PropertyFailure, PropertyResult, DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
     };
+    pub use crate::matrix;
     pub use crate::random::Random;
     pub use crate::shrinkable::Shrinkable;
     pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};

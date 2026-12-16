@@ -90,10 +90,22 @@ pub struct PropertyFailure<T> {
     /// least valuable) candidates remained, so the result may not be fully minimal.
     pub shrink_stopped_at_budget: bool,
     pub message: String,
+    /// False when the failing value came from an explicit [`example`](Property::example)
+    /// or [`matrix!`] case rather than random generation. Such a failure is not
+    /// shrunk (the author already chose the value) and has no reproducing seed.
+    pub generated: bool,
 }
 
 impl<T: Debug> std::fmt::Display for PropertyFailure<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if !self.generated {
+            // An explicit example: no seed, no run index, no shrinking to report.
+            return write!(
+                f,
+                "property failed on example\n  value:  {:?}\n  reason: {}",
+                self.shrunk, self.message
+            );
+        }
         let budget_note = if self.shrink_stopped_at_budget {
             " (stopped at step budget; result may not be fully minimal)"
         } else {
@@ -202,6 +214,7 @@ impl Property {
                     shrink_steps: steps,
                     shrink_stopped_at_budget: stopped,
                     message,
+                    generated: true,
                 });
             }
         }
@@ -216,6 +229,89 @@ impl Property {
         R: PropertyResult,
     {
         if let Err(failure) = self.check(gen, prop) {
+            panic!("{failure}");
+        }
+    }
+
+    /// Checks `prop` against one explicit `value` — no generation, no shrinking
+    /// (the author already chose the case). Returns the failure if `prop`
+    /// rejects it. This is the deterministic-witness counterpart to [`check`]:
+    /// use it for spec examples, regression cases, and hand-picked edge values,
+    /// paired with [`run`](Self::run)/[`check`](Self::check) over a generator so
+    /// one property definition keeps both fixed guarantees and open exploration.
+    ///
+    /// [`check`]: Self::check
+    pub fn check_example<T, R>(
+        &self,
+        value: T,
+        prop: impl Fn(&T) -> R,
+    ) -> Result<(), PropertyFailure<T>>
+    where
+        T: Debug + 'static,
+        R: PropertyResult,
+    {
+        install_quiet_hook();
+        let message = match run_silently(|| prop(&value).failure()) {
+            Ok(f) => f,
+            Err(msg) => Some(format!("panicked: {msg}")),
+        };
+        match message {
+            None => Ok(()),
+            Some(message) => {
+                let value = Rc::new(value);
+                Err(PropertyFailure {
+                    seed: 0,
+                    run: 0,
+                    original: value.clone(),
+                    shrunk: value,
+                    shrink_steps: 0,
+                    shrink_stopped_at_budget: false,
+                    message,
+                    generated: false,
+                })
+            }
+        }
+    }
+
+    /// Like [`check_example`](Self::check_example) but panics with a readable
+    /// report on failure.
+    pub fn example<T, R>(&self, value: T, prop: impl Fn(&T) -> R)
+    where
+        T: Debug + 'static,
+        R: PropertyResult,
+    {
+        if let Err(failure) = self.check_example(value, prop) {
+            panic!("{failure}");
+        }
+    }
+
+    /// Checks `prop` against each explicit value in `values`, in order, stopping
+    /// at the first that fails. The table-driven counterpart to a single
+    /// [`example`](Self::example) — ideal for a curated list of regression or
+    /// spec cases. See also [`matrix!`](crate::matrix) for Cartesian products.
+    pub fn check_examples<T, R>(
+        &self,
+        values: impl IntoIterator<Item = T>,
+        prop: impl Fn(&T) -> R,
+    ) -> Result<(), PropertyFailure<T>>
+    where
+        T: Debug + 'static,
+        R: PropertyResult,
+    {
+        for value in values {
+            self.check_example(value, &prop)?;
+        }
+        Ok(())
+    }
+
+    /// Like [`check_examples`](Self::check_examples) but panics with a readable
+    /// report on the first failing case.
+    pub fn examples<T, R>(&self, values: impl IntoIterator<Item = T>, prop: impl Fn(&T) -> R)
+    where
+        T: Debug + 'static,
+        R: PropertyResult,
+    {
+        if let Err(failure) = self.check_examples(values, prop) {
             panic!("{failure}");
         }
     }
@@ -277,4 +373,61 @@ where
     R: PropertyResult,
 {
     Property::new().run(gen, prop)
+}
+
+/// Runs a property against every case in the Cartesian product of explicit
+/// value lists, panicking on the first case that fails.
+///
+/// The first argument is a [`Property`], the second the predicate, and the rest
+/// are per-component value lists (arrays or anything iterable by value, whose
+/// items are `Clone`). A property of one component receives each value directly;
+/// a property of N ≥ 2 components receives an N-tuple, exactly as a
+/// [`tuple`](crate::gen::tuple) generator would produce.
+///
+/// This is the deterministic, exhaustive complement to [`for_all`]: pair them so
+/// one predicate gets both a fixed grid of must-pass cases and open random
+/// exploration.
+///
+/// ```
+/// use kind_proptest::prelude::*;
+/// let commutes = |&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a);
+/// // fixed guarantees on the corners...
+/// matrix!(Property::new(), &commutes, [0, i32::MIN, i32::MAX], [0, 1, -1]);
+/// // ...and open exploration with the very same predicate
+/// Property::new().run(tuple((integral::<i32>(), integral::<i32>())), &commutes);
+/// ```
+#[macro_export]
+macro_rules! matrix {
+    ($prop:expr, $pred:expr, $($list:expr),+ $(,)?) => {{
+        let __matrix_prop = $prop;
+        let __matrix_pred = $pred;
+        $crate::__matrix_dims!(
+            (__matrix_prop, __matrix_pred)
+            ()
+            (__m0 __m1 __m2 __m3 __m4 __m5 __m6 __m7)
+            $($list),+
+        );
+    }};
+}
+
+/// Implementation detail of [`matrix!`]: peels one value list per recursion,
+/// binding each to a distinct pool ident, then calls `example` on the tuple of
+/// accumulated bindings. Not part of the public API.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __matrix_dims {
+    // base: exactly one accumulated binding -> pass it directly (scalar property)
+    (($prop:expr, $pred:expr) ($b:ident) ($($pool:ident)*)) => {
+        $prop.example($b.clone(), &$pred);
+    };
+    // base: two or more bindings -> pass them as a tuple
+    (($prop:expr, $pred:expr) ($($b:ident)+) ($($pool:ident)*)) => {
+        $prop.example(($($b.clone(),)+), &$pred);
+    };
+    // peel one list, bind its item with the next pool ident, recurse on the rest
+    (($prop:expr, $pred:expr) ($($b:ident)*) ($v:ident $($pool:ident)*) $list:expr $(, $rest:expr)*) => {
+        for $v in $list {
+            $crate::__matrix_dims!(($prop, $pred) ($($b)* $v) ($($pool)*) $($rest),*);
+        }
+    };
 }
