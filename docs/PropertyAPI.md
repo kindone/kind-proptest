@@ -1,0 +1,353 @@
+# Property API Reference
+
+> **New to property-based testing?** Start with the [Walkthrough](Walkthrough.md).
+> This page is the complete runner reference.
+
+## Overview
+
+A property is an invariant that should hold for every input in a domain. You
+describe the domain with a [generator](Generators.md) and the invariant with a
+predicate; the runner feeds the predicate many inputs and, on failure, shrinks
+the input to a small counterexample.
+
+The runner has three ways to supply inputs to one predicate:
+
+```text
+             random inputs          -> run / check / for_all
+  predicate  specific input         -> example / check_example
+             Cartesian product      -> matrix! (+ examples / check_examples)
+```
+
+## Quick reference
+
+### Free function
+
+| Function | Description |
+|----------|-------------|
+| [`for_all(gen, prop)`](#for_allgen-prop) | Build a default `Property` and run it immediately; panics on failure. |
+
+### `Property` constructor and config
+
+| Method | Description | Default |
+|--------|-------------|---------|
+| [`Property::new()`](#propertynew) | A property with default configuration. | — |
+| [`.seed(u64)`](#propertyseedseed) | Fix the seed for reproducibility. | clock / `KIND_PROPTEST_SEED` |
+| [`.runs(usize)`](#propertyrunsn) | Number of generated inputs. | `DEFAULT_RUNS` = 200 |
+| [`.max_shrink_steps(usize)`](#propertymax_shrink_stepsn) | Ceiling on shrink candidates tried. | `DEFAULT_MAX_SHRINK_STEPS` = 100_000 |
+
+### Runners
+
+| Method | Inputs | On failure | Returns |
+|--------|--------|------------|---------|
+| [`.run(gen, prop)`](#propertyrungen-prop) | random | panics with a report | `()` |
+| [`.check(gen, prop)`](#propertycheckgen-prop) | random | returns the shrunk failure | `Result<(), PropertyFailure<T>>` |
+| [`.example(value, prop)`](#propertyexamplevalue-prop) | one explicit value | panics | `()` |
+| [`.check_example(value, prop)`](#propertycheck_examplevalue-prop) | one explicit value | returns the failure | `Result<(), PropertyFailure<T>>` |
+| [`.examples(iter, prop)`](#propertyexamplesvalues-prop) | a table of values | panics at first failing case | `()` |
+| [`.check_examples(iter, prop)`](#propertycheck_examplesvalues-prop) | a table of values | returns the first failure | `Result<(), PropertyFailure<T>>` |
+| [`matrix!(prop, pred, lists…)`](#matrix) | Cartesian product | panics at first failing corner | `()` |
+
+### Predicate return types
+
+A predicate may return any type implementing `PropertyResult`:
+
+| Return | Fails when |
+|--------|-----------|
+| `()` | the body panics (e.g. a failed `assert!`) |
+| `bool` | it returns `false` |
+| `Result<(), E>` where `E: Debug` | it returns `Err(e)` |
+
+&nbsp;
+
+---
+
+## Functions
+
+### `for_all(gen, prop)`
+
+Shorthand for `Property::new().run(gen, prop)`: build a property with default
+configuration and run it immediately. Panics (fails the test) on the shrunk
+counterexample.
+
+```rust
+use kind_proptest::prelude::*;
+
+for_all(integral::<i32>(), |x| x.wrapping_mul(2) % 2 == 0);
+```
+
+To configure runs, seed, or shrink budget, construct a `Property` explicitly and
+call [`.run`](#propertyrungen-prop).
+
+&nbsp;
+
+---
+
+## `Property`
+
+`Property` holds the run configuration. It is cheap to construct and the config
+methods consume and return `self`, so they chain.
+
+### `Property::new()`
+
+A property with default configuration (`runs` = 200, no fixed seed,
+`max_shrink_steps` = 100_000).
+
+### `Property::seed(seed)`
+
+Fixes the seed for reproducibility.
+
+```rust
+Property::new().seed(12345).run(integral::<i32>(), |x| *x == *x);
+```
+
+If no seed is set, the runner reads `KIND_PROPTEST_SEED` from the environment,
+and otherwise uses the wall clock. Every failure report prints the resolved
+seed and a `reproduce with KIND_PROPTEST_SEED=<n>` line.
+
+> Prefer fixing a seed only to replay a known regression or to test
+> seed-dependent behaviour. For capturing a specific input as a guarantee, use
+> [`example`](#propertyexamplevalue-prop) / [`matrix!`](#matrix) instead — the
+> value is named directly and the property stays free to explore.
+
+### `Property::runs(n)`
+
+Number of generated inputs to check. The exported constant `DEFAULT_RUNS`
+(= 200) is the default.
+
+### `Property::max_shrink_steps(n)`
+
+Ceiling on how many shrink candidates are tried before the runner reports the
+simplest counterexample found so far. The exported constant
+`DEFAULT_MAX_SHRINK_STEPS` (= 100_000) is the default. When shrinking stops at
+this budget with untried candidates remaining, the failure's
+`shrink_stopped_at_budget` flag is set and the report says so.
+
+&nbsp;
+
+---
+
+## Random runners
+
+### `Property::run(gen, prop)`
+
+Generates `runs` inputs from `gen`, checks `prop` on each, and on the first
+failure shrinks the input and **panics** with a readable report.
+
+```rust
+Property::new()
+    .runs(1000)
+    .seed(7)
+    .run(vec_of(integral::<i32>(), 0, 16), |v| v.len() <= 16);
+```
+
+### `Property::check(gen, prop)`
+
+Like `run`, but returns the failure instead of panicking — useful for asserting
+*that* a bug is found and inspecting the counterexample.
+
+```rust
+let failure = Property::new()
+    .seed(1)
+    .check(integral::<i32>(), |x| *x < 100)
+    .unwrap_err();
+assert_eq!(*failure.shrunk, 100);   // shrinks to exactly the boundary
+```
+
+The returned [`PropertyFailure<T>`](#propertyfailure) carries the original and
+shrunk values, the seed, the run index, the shrink-step count, and the failure
+message.
+
+&nbsp;
+
+---
+
+## Example-based runners
+
+Example-based runners feed **explicit** values to the predicate: no generation,
+no shrinking (you already chose the value). Use them for spec examples,
+boundaries, and reproduced regressions, paired with `run`/`for_all` so one
+predicate gets both fixed guarantees and open exploration.
+
+### `Property::example(value, prop)`
+
+Checks `prop` against one explicit `value`; panics on failure.
+
+```rust
+let reverses = |s: &String| reverse(&reverse(s)) == *s;
+Property::new().example(String::new(), reverses);        // ""
+Property::new().example("hello world".to_string(), reverses);
+```
+
+### `Property::check_example(value, prop)`
+
+The `Result`-returning form of `example`.
+
+```rust
+let failure = Property::new()
+    .check_example(7i32, |&x| x != 7)
+    .unwrap_err();
+assert!(!failure.generated);          // flagged as an explicit example
+assert_eq!(failure.shrink_steps, 0);  // examples are not shrunk
+assert_eq!(*failure.shrunk, 7);       // the exact value you supplied
+```
+
+An example failure is reported without a seed or shrink info:
+
+```text
+property failed on example
+  value:  7
+  reason: property returned false
+```
+
+### `Property::examples(values, prop)`
+
+Checks `prop` against each value in an iterator, in order, stopping at the first
+that fails; panics on that failure. The table-driven form.
+
+```rust
+let table = [(0i64, 0i64), (1, -1), (i64::MAX, i64::MIN)];
+Property::new().examples(table, |&(a, b)| a.wrapping_add(b) == b.wrapping_add(a));
+```
+
+### `Property::check_examples(values, prop)`
+
+The `Result`-returning form of `examples`. Returns the first failing case.
+
+```rust
+let result = Property::new().check_examples([1, 2, 3, 4], |&x| x < 3);
+assert!(result.is_err());
+assert_eq!(*result.unwrap_err().shrunk, 3);   // stopped at the first failure
+```
+
+### `matrix!` { #matrix }
+
+Runs a predicate against every case in the **Cartesian product** of per-component
+value lists, panicking at the first failing corner. The first argument is a
+`Property`, the second the predicate, and the rest are value lists (arrays, or
+anything iterable by value whose items are `Clone`).
+
+A one-list matrix passes each value directly; an N-list matrix (N ≥ 2) passes an
+N-tuple — exactly the shape a [`tuple`](Generators.md#tuples-and-zip) generator
+produces.
+
+```rust
+use kind_proptest::prelude::*;
+
+let commutes = |&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a);
+
+// 3 × 3 = 9 cases; panics on the first that fails
+matrix!(Property::new(), &commutes, [0, i32::MIN, i32::MAX], [0, i32::MIN, i32::MAX]);
+```
+
+`matrix!` supports up to 8 dimensions. For a single dimension or a precomputed
+list of cases, use [`examples`](#propertyexamplesvalues-prop) instead.
+
+&nbsp;
+
+---
+
+## `PropertyFailure<T>` { #propertyfailure }
+
+Returned by `check`, `check_example`, and `check_examples`. Public fields:
+
+| Field | Meaning |
+|-------|---------|
+| `seed: u64` | Resolved seed for the failing run (`0` for examples). |
+| `run: usize` | Zero-based index of the generated case that failed (`0` for examples). |
+| `original: Rc<T>` | The value as first generated (equals `shrunk` for examples). |
+| `shrunk: Rc<T>` | The simplest failing value found. |
+| `shrink_steps: usize` | Candidates tried while shrinking (`0` for examples). |
+| `shrink_stopped_at_budget: bool` | True if shrinking hit `max_shrink_steps` with work left. |
+| `message: String` | Why the predicate failed (panic message, `false`, or `Err`). |
+| `generated: bool` | `false` when the value came from `example`/`matrix!`. |
+
+`PropertyFailure<T>` implements `Display` (the report you see on a panic) and
+`Debug`.
+
+&nbsp;
+
+---
+
+## Assertions
+
+`kind-proptest` does not ship assertion macros. Use Rust's standard
+`assert!`, `assert_eq!`, and `assert_ne!` inside a `()`-returning predicate, or
+return `bool` / `Result`. A panic from any source (including arithmetic overflow
+in debug builds) is caught and reported as a failure, so the predicate body is
+free to use ordinary Rust.
+
+```rust
+for_all(tuple((integral::<i32>(), integral::<i32>())), |&(a, b)| {
+    assert_eq!(a.wrapping_add(b), b.wrapping_add(a), "addition should commute");
+});
+```
+
+&nbsp;
+
+---
+
+## Usage examples
+
+### Basic property test
+
+```rust
+#[test]
+fn addition_is_commutative() {
+    for_all(tuple((integral::<i32>(), integral::<i32>())), |&(a, b)| {
+        a.wrapping_add(b) == b.wrapping_add(a)
+    });
+}
+```
+
+### Custom generators and configuration
+
+```rust
+#[test]
+fn reverse_round_trips() {
+    Property::new()
+        .runs(500)
+        .seed(12345)
+        .run(ascii_string(0, 64), |s| reverse(&reverse(s)) == *s);
+}
+```
+
+### Asserting a bug is found and minimal
+
+```rust
+#[test]
+fn sum_boundary_shrinks_small() {
+    let failure = Property::new()
+        .seed(4)
+        .check(vec_of(int_range(0i32, 100), 0, 40), |v| v.iter().sum::<i32>() < 150)
+        .unwrap_err();
+    assert_eq!(failure.shrunk.iter().sum::<i32>(), 150);
+}
+```
+
+### Boundary cases with `matrix!`
+
+```rust
+#[test]
+fn addition_commutes_on_boundaries() {
+    matrix!(
+        Property::new(),
+        |&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a),
+        [i32::MIN, 0, i32::MAX],
+        [i32::MIN, 0, i32::MAX]
+    );
+}
+```
+
+&nbsp;
+
+---
+
+## Related topics
+
+- [Walkthrough](Walkthrough.md)
+- [Generators](Generators.md)
+- [`Arbitrary` and derive](Arbitrary.md)
+- [Combinators](Combinators.md)
+- [Shrinking](Shrinking.md)
+- [Stateful testing](StatefulTesting.md)
+- [Concurrency testing](ConcurrencyTesting.md)

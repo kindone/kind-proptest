@@ -6,6 +6,11 @@
 
 Import it as `kind_proptest`.
 
+Documentation lives in [`docs/`](docs/README.md): start with
+[Getting Started](docs/GettingStarted.md) or the
+[Walkthrough](docs/Walkthrough.md), and see the
+[Property API Reference](docs/PropertyAPI.md) for the full runner API.
+
 Status: early. See `TODO.md` for the roadmap and
 [`DIFFERENCES.md`](DIFFERENCES.md) for where (and why) behaviour diverges from
 cppproptest.
@@ -32,7 +37,7 @@ for_all(Rect::arbitrary(), |r| r.label.chars().count() <= 16);
 enum Shape { Dot, Circle(u8), Rect { w: u8, h: u8 } }
 for_all(Shape::arbitrary(), |_s| true);
 
-// recursive enums are depth-bounded when generating and collapse toward the
+// recursive enums are size-bounded when generating and collapse toward the
 // base case when shrinking
 #[derive(Debug, Clone, Arbitrary)]
 enum Tree { Leaf(u8), Node(Box<Tree>, Box<Tree>) }
