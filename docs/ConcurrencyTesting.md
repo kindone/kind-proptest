@@ -40,14 +40,14 @@ CcAction::new(format!("push({v})"), move |m: &Mutex<Vec<u8>>| {
 ## A worked example
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{gen, gen::Gen, concurrent, CcAction};
 use std::sync::Mutex;
 
 #[test]
 fn mutex_vec_keeps_every_concurrent_push() {
     concurrent(
         || Mutex::new(Vec::<u8>::new()),
-        || int_range(0u8, 255).map(|&v| {
+        || gen::int_range(0u8, 255).map(|&v| {
             CcAction::new(format!("push({v})"), move |m: &Mutex<Vec<u8>>| {
                 m.lock().unwrap().push(v);
             })

@@ -4,6 +4,13 @@ A combinator builds a new generator from existing ones. Between the
 [built-in generators](Generators.md) and the combinators here you can describe
 almost any input domain without writing a generator from scratch.
 
+```rust
+use kind_proptest::{gen, gen::Gen, for_all};
+```
+
+`gen::Gen` must be in scope for the method-style combinators (`.map`, `.filter`,
+`.flat_map`, `.boxed`); the standalone combinators are plain `gen::` functions.
+
 ## Quick reference
 
 ### `Gen` methods (on any generator)
@@ -19,18 +26,18 @@ almost any input domain without writing a generator from scratch.
 
 | Combinator | Builds |
 |------------|--------|
-| `just(v)` | the constant `v` |
-| `element_of(vec)` | one value chosen from a list |
-| `element_of_weighted(vec_of_(val, w))` | one value, weighted |
-| `one_of(vec_of_gens)` | a value from one of several generators (uniform) |
-| `one_of_weighted(vec_of_weighted)` | a value from one of several generators, weighted |
-| `tuple((a, b, …))` / `zip(a, b)` | a tuple |
-| `chain(g, \|&t\| gen_u)` | `(t, u)` where `u` depends on `t` |
-| `derive(g, \|&t\| gen_u)` | `u` where `u` depends on `t` (drops `t`) |
-| `aggregate(seed, step, min, max)` | a `Vec` chain, each element from the previous |
-| `accumulate(seed, step, min, max)` | the last value of such a chain |
-| `lazy(\|\| gen)` | a generator built on demand (enables recursion) |
-| `recursive(base, rec)` | a size-bounded recursive generator |
+| `gen::just(v)` | the constant `v` |
+| `gen::element_of(vec)` | one value chosen from a list |
+| `gen::element_of_weighted(vec_of_(val, w))` | one value, weighted |
+| `gen::one_of(vec_of_gens)` | a value from one of several generators (uniform) |
+| `gen::one_of_weighted(vec_of_weighted)` | a value from one of several generators, weighted |
+| `gen::tuple((a, b, …))` / `gen::zip(a, b)` | a tuple |
+| `gen::chain(g, \|&t\| gen_u)` | `(t, u)` where `u` depends on `t` |
+| `gen::derive(g, \|&t\| gen_u)` | `u` where `u` depends on `t` (drops `t`) |
+| `gen::aggregate(seed, step, min, max)` | a `Vec` chain, each element from the previous |
+| `gen::accumulate(seed, step, min, max)` | the last value of such a chain |
+| `gen::lazy(\|\| gen)` | a generator built on demand (enables recursion) |
+| `gen::recursive(base, rec)` | a size-bounded recursive generator |
 
 &nbsp;
 
@@ -42,7 +49,7 @@ Transforms each generated value. Shrinking still happens on the *source*
 generator, so mapped values shrink as their sources do.
 
 ```rust
-let labelled = int_range(0i32, 100).map(|n| format!("item #{n}"));
+let labelled = gen::int_range(0i32, 100).map(|n| format!("item #{n}"));
 ```
 
 ### `.filter(pred)`
@@ -53,7 +60,7 @@ most random values are valid; if it rejects too often, generate valid values
 directly instead.
 
 ```rust
-let even = int_range(0i32, 1_000).filter(|n| n % 2 == 0);
+let even = gen::int_range(0i32, 1_000).filter(|n| n % 2 == 0);
 ```
 
 ### `.flat_map(f)`
@@ -64,7 +71,7 @@ generator. This is how you express "a length, then a vector of that length", or
 
 ```rust
 // a length 1..=10, then a vector of exactly that many bytes
-let sized = int_range(1usize, 10).flat_map(|&n| vec_of(int_range(0u8, 255), n, n));
+let sized = gen::int_range(1usize, 10).flat_map(|&n| gen::vec_of(gen::int_range(0u8, 255), n, n));
 ```
 
 ### `.boxed()`
@@ -77,32 +84,34 @@ generator of some fixed type.
 
 ## Constants and selection
 
-### `just(v)`
+### `gen::just(v)`
 
 A generator that always yields `v` (and never shrinks). The building block for
 fixed sub-values inside a larger generator.
 
-### `element_of(items)` and `element_of_weighted(items)`
+### `gen::element_of(items)` and `gen::element_of_weighted(items)`
 
-Pick one value from a list. `element_of` is uniform; `element_of_weighted` takes
-`(value, weight)` pairs. Both shrink toward the earliest (first-listed) item.
+Pick one value from a list. `gen::element_of` is uniform;
+`gen::element_of_weighted` takes `(value, weight)` pairs. Both shrink toward the
+earliest (first-listed) item.
 
 ```rust
-let suit = element_of(vec!['♣', '♦', '♥', '♠']);
-let loaded = element_of_weighted(vec![('a', 1.0), ('b', 2.0), ('c', 3.0)]);
+let suit = gen::element_of(vec!['♣', '♦', '♥', '♠']);
+let loaded = gen::element_of_weighted(vec![('a', 1.0), ('b', 2.0), ('c', 3.0)]);
 ```
 
-### `one_of(gens)` and `one_of_weighted(gens)`
+### `gen::one_of(gens)` and `gen::one_of_weighted(gens)`
 
-Choose one of several *generators*. `one_of` is uniform over a
-`Vec<BoxGen<T>>`; `one_of_weighted` takes a `Vec<Weighted<T>>` built with
-`weighted(gen, w)` and (optionally) `rest(gen)` to absorb the leftover weight.
+Choose one of several *generators*. `gen::one_of` is uniform over a
+`Vec<BoxGen<T>>`; `gen::one_of_weighted` takes a `Vec<Weighted<T>>` built with
+`gen::weighted(gen, w)` and (optionally) `gen::rest(gen)` to absorb the leftover
+weight.
 
 ```rust
 // mostly small numbers, occasionally a boundary value
-let n = one_of_weighted(vec![
-    weighted(int_range(0i32, 9), 0.8),
-    rest(element_of(vec![i32::MIN, i32::MAX])),
+let n = gen::one_of_weighted(vec![
+    gen::weighted(gen::int_range(0i32, 9), 0.8),
+    gen::rest(gen::element_of(vec![i32::MIN, i32::MAX])),
 ]);
 ```
 
@@ -110,55 +119,56 @@ let n = one_of_weighted(vec![
 
 ## Dependent and recursive generators
 
-### `chain` and `derive`
+### `gen::chain` and `gen::derive`
 
-`chain(g, |&t| gen_u)` generates a `t`, then a `u` from a generator chosen using
-`t`, yielding the pair `(t, u)`. `derive` is the same but keeps only `u`. Both
-shrink the dependency correctly (the second value re-derives as the first
-shrinks).
+`gen::chain(g, |&t| gen_u)` generates a `t`, then a `u` from a generator chosen
+using `t`, yielding the pair `(t, u)`. `gen::derive` is the same but keeps only
+`u`. Both shrink the dependency correctly (the second value re-derives as the
+first shrinks).
 
 ```rust
 // a vector and a valid index into it
-let vec_and_index = chain(vec_of(integral::<u8>(), 1, 8), |v| int_range(0usize, v.len() - 1));
+let vec_and_index = gen::chain(gen::vec_of(gen::integral::<u8>(), 1, 8), |v| gen::int_range(0usize, v.len() - 1));
 ```
 
-### `aggregate` and `accumulate`
+### `gen::aggregate` and `gen::accumulate`
 
 Build a dependent *chain*: start from a seed generator, then repeatedly feed the
 last value into a step generator, for a length in `[min, max]`.
-`aggregate` yields the whole `Vec`; `accumulate` yields only the last value.
+`gen::aggregate` yields the whole `Vec`; `gen::accumulate` yields only the last
+value.
 
 ```rust
 // a bounded random walk of 1..=12 steps, each within ±2 of the previous
-let walk = aggregate(just(0i32), |&p| int_range(p - 2, p + 2), 1, 12);
+let walk = gen::aggregate(gen::just(0i32), |&p| gen::int_range(p - 2, p + 2), 1, 12);
 
 // the endpoint of such a walk
-let endpoint = accumulate(just(0i32), |&p| int_range(p - 2, p + 2), 1, 12);
+let endpoint = gen::accumulate(gen::just(0i32), |&p| gen::int_range(p - 2, p + 2), 1, 12);
 ```
 
-### `lazy` and `recursive`
+### `gen::lazy` and `gen::recursive`
 
-`lazy(|| gen)` defers building a generator until it is needed, which is what
-makes a self-referential (recursive) generator possible. `recursive(base, rec)`
-wraps that pattern with a size budget so recursion always terminates: `base` is a
-list of weighted non-recursive generators (at least one), `rec` a list of
-weighted recursive ones. A shared budget of recursive nodes
-(`RECURSION_SIZE_BUDGET`) is spent across the whole value, and shrinking collapses
-toward the base cases first.
+`gen::lazy(|| gen)` defers building a generator until it is needed, which is what
+makes a self-referential (recursive) generator possible. `gen::recursive(base,
+rec)` wraps that pattern with a size budget so recursion always terminates:
+`base` is a list of weighted non-recursive generators (at least one), `rec` a
+list of weighted recursive ones. A shared budget of recursive nodes
+(`gen::RECURSION_SIZE_BUDGET`) is spent across the whole value, and shrinking
+collapses toward the base cases first.
 
 ```rust
 // a count via a recursive natural-number generator
-fn nat() -> BoxGen<u32> {
-    one_of_weighted(vec![
-        weighted(just(0u32), 0.7),
-        rest(lazy(nat).map(|n| n + 1)),
+fn nat() -> gen::BoxGen<u32> {
+    gen::one_of_weighted(vec![
+        gen::weighted(gen::just(0u32), 0.7),
+        gen::rest(gen::lazy(nat).map(|n| n + 1)),
     ])
 }
 ```
 
 Most of the time you get recursion for free through
 [`#[derive(Arbitrary)]`](Arbitrary.md#recursive-enums) on a recursive enum,
-which uses `recursive` under the hood.
+which uses `gen::recursive` under the hood.
 
 &nbsp;
 

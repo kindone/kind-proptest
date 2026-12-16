@@ -3,13 +3,19 @@
 This guide builds up a property test feature by feature. Each step is a complete
 `#[test]` you can paste into a test module.
 
-## Prerequisites
+## Imports
 
-Add the crate (see [Getting Started](GettingStarted.md)) and import the prelude:
+These docs use the namespaced style — generators via the `gen` namespace, the
+driver API at the crate root:
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{gen, gen::Gen, for_all, matrix, Property};
 ```
+
+`gen::Gen` makes the `.map`/`.filter`/`.flat_map` methods callable. Add
+`Arbitrary`, `stateful`/`Action`, or `concurrent`/`CcAction` as a step needs
+them. (A flat `use kind_proptest::prelude::*;` is available too; see
+[Getting Started](GettingStarted.md#imports).)
 
 ## Step 1: Your first property test
 
@@ -19,7 +25,7 @@ generated inputs.
 ```rust
 #[test]
 fn doubling_is_even() {
-    for_all(integral::<i32>(), |n| n.wrapping_mul(2) % 2 == 0);
+    for_all(gen::integral::<i32>(), |n| n.wrapping_mul(2) % 2 == 0);
 }
 ```
 
@@ -34,7 +40,7 @@ caught and its message appears in the report.
 ```rust
 #[test]
 fn doubling_is_even_asserted() {
-    for_all(integral::<i32>(), |n| {
+    for_all(gen::integral::<i32>(), |n| {
         assert_eq!(n.wrapping_mul(2) % 2, 0, "double of {n} should be even");
     });
 }
@@ -49,7 +55,7 @@ Swap in any [generator](Generators.md) to shape the input domain.
 ```rust
 #[test]
 fn dice_stay_in_range() {
-    for_all(int_range(1u32, 6), |d| (1..=6).contains(d));
+    for_all(gen::int_range(1u32, 6), |d| (1..=6).contains(d));
 }
 ```
 
@@ -58,7 +64,7 @@ Or transform one with a [combinator](Combinators.md):
 ```rust
 #[test]
 fn even_numbers_are_even() {
-    let even = int_range(0i32, 1_000).filter(|n| n % 2 == 0);
+    let even = gen::int_range(0i32, 1_000).filter(|n| n % 2 == 0);
     for_all(even, |n| n % 2 == 0);
 }
 ```
@@ -73,18 +79,18 @@ fn decode(s: &str) -> String { s.chars().rev().collect() }
 
 #[test]
 fn encode_decode_round_trips() {
-    for_all(ascii_string(0, 64), |s| decode(&encode(s)) == *s);
+    for_all(gen::ascii_string(0, 64), |s| decode(&encode(s)) == *s);
 }
 ```
 
 ## Step 5: Multiple parameters
 
-Use a `tuple` (or `zip`) generator; the closure destructures the tuple.
+Use a `gen::tuple` (or `gen::zip`) generator; the closure destructures the tuple.
 
 ```rust
 #[test]
 fn addition_is_commutative() {
-    for_all(tuple((integral::<i32>(), integral::<i32>())), |&(a, b)| {
+    for_all(gen::tuple((gen::integral::<i32>(), gen::integral::<i32>())), |&(a, b)| {
         a.wrapping_add(b) == b.wrapping_add(a)
     });
 }
@@ -101,7 +107,7 @@ fn reverse_round_trips_configured() {
     Property::new()
         .runs(1000)
         .seed(12345)
-        .run(ascii_string(0, 64), |s| decode(&encode(s)) == *s);
+        .run(gen::ascii_string(0, 64), |s| decode(&encode(s)) == *s);
 }
 ```
 
@@ -124,7 +130,7 @@ fn addition_commutes_everywhere() {
     matrix!(Property::new(), &commutes, [0, i32::MIN, i32::MAX], [0, 1, -1]);
 
     // open exploration, same predicate
-    Property::new().run(tuple((integral::<i32>(), integral::<i32>())), &commutes);
+    Property::new().run(gen::tuple((gen::integral::<i32>(), gen::integral::<i32>())), &commutes);
 }
 ```
 
@@ -157,7 +163,7 @@ To inspect the counterexample programmatically, use `.check`:
 fn finds_the_boundary() {
     let failure = Property::new()
         .seed(1)
-        .check(integral::<i32>(), |x| *x < 100)
+        .check(gen::integral::<i32>(), |x| *x < 100)
         .unwrap_err();
     assert_eq!(*failure.shrunk, 100);
 }
@@ -166,7 +172,7 @@ fn finds_the_boundary() {
 ## Step 9: Complex data structures
 
 Derive `Arbitrary` for your own types and they generate and shrink field by
-field:
+field (`use kind_proptest::Arbitrary;`):
 
 ```rust
 #[derive(Debug, Clone, Arbitrary)]
@@ -174,7 +180,7 @@ struct Rect { w: u8, h: u8, label: String }
 
 #[test]
 fn rect_label_is_bounded() {
-    for_all(Rect::arbitrary(), |r| r.label.chars().count() <= DEFAULT_MAX_LEN);
+    for_all(Rect::arbitrary(), |r| r.label.chars().count() <= 16);
 }
 ```
 
@@ -188,7 +194,7 @@ not-under-test field with `#[proptest(default)]`:
 ```rust
 #[derive(Debug, Clone, Arbitrary)]
 struct Percent {
-    #[proptest(gen = int_range(0u8, 100))]
+    #[proptest(gen = gen::int_range(0u8, 100))]
     value: u8,
     #[proptest(default)]
     scratch: Vec<u8>,          // always empty, never generated or shrunk
@@ -209,7 +215,7 @@ struct Percent {
 
 ```rust
 // idempotency: sorting twice is sorting once
-for_all(vec_of(integral::<i32>(), 0, 32), |v| {
+for_all(gen::vec_of(gen::integral::<i32>(), 0, 32), |v| {
     let mut once = v.clone();  once.sort();
     let mut twice = once.clone(); twice.sort();
     once == twice
@@ -221,6 +227,7 @@ for_all(vec_of(integral::<i32>(), 0, 32), |v| {
 | Problem | Fix |
 |---------|-----|
 | "the trait `Arbitrary` is not implemented" | derive `Arbitrary` for the type, or pass an explicit generator. |
+| "no method named `map`/`filter`/`flat_map`" | bring the generator trait into scope with `use kind_proptest::gen::Gen;`. |
 | Test runs too slowly | lower `.runs(...)`, shrink the generator's size bounds, or move expensive cases to a separate test. |
 | Too many inputs rejected by `.filter` | generate valid values directly instead of filtering. |
 | Need specific values covered | add them with [`matrix!` / `example`](PropertyAPI.md#example-based-runners). |

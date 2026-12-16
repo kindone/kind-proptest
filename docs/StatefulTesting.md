@@ -46,22 +46,22 @@ and asserting invariants directly on the SUT.
 ## A worked example
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{gen, gen::Gen, stateful, Action};
 
 #[derive(Default)]
 struct Counter { v: i64 }
 
-fn counter_actions() -> impl Fn(&Counter, &i64) -> BoxGen<Action<Counter, i64>> {
+fn counter_actions() -> impl Fn(&Counter, &i64) -> gen::BoxGen<Action<Counter, i64>> {
     |_sut, _model| {
-        one_of(vec![
-            int_range(1i64, 5).map(|&n| {
+        gen::one_of(vec![
+            gen::int_range(1i64, 5).map(|&n| {
                 Action::new(format!("inc({n})"), move |s: &mut Counter, m: &mut i64| {
                     s.v += n;
                     *m += n;
                     assert_eq!(s.v, *m, "diverged after inc");
                 })
             }),
-            just(Action::new("reset", |s: &mut Counter, m: &mut i64| {
+            gen::just(Action::new("reset", |s: &mut Counter, m: &mut i64| {
                 s.v = 0;
                 *m = 0;
                 assert_eq!(s.v, *m, "diverged after reset");
@@ -88,20 +88,20 @@ dropped during shrinking.
 
 ```rust
 |sut, _model| {
-    let push = int_range(0u32, 100).map(|&v| Action::new(format!("push({v})"), move |s: &mut Vec<u32>, m: &mut Vec<u32>| {
+    let push = gen::int_range(0u32, 100).map(|&v| Action::new(format!("push({v})"), move |s: &mut Vec<u32>, m: &mut Vec<u32>| {
         s.push(v); m.push(v); assert_eq!(s, m);
     }));
     if sut.is_empty() {
         return push;                       // no index actions on an empty list
     }
     let len = sut.len();
-    let set = tuple((int_range(0usize, len - 1), int_range(0u32, 100))).map(move |&(i, v)| {
+    let set = gen::tuple((gen::int_range(0usize, len - 1), gen::int_range(0u32, 100))).map(move |&(i, v)| {
         Action::new(format!("set({i},{v})"), move |s: &mut Vec<u32>, m: &mut Vec<u32>| {
             if i < s.len() { s[i] = v; m[i] = v; }
             assert_eq!(s, m);
         })
     });
-    one_of(vec![push, set])
+    gen::one_of(vec![push, set])
 }
 ```
 

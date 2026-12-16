@@ -1,8 +1,26 @@
 //! The `Gen` trait and its combinators.
+//!
+//! This module is also the single generator *namespace* (mirroring
+//! cppproptest's `gen::`): besides the combinators defined here, it re-exports
+//! every built-in type generator, so `gen::int_range`, `gen::boolean`,
+//! `gen::vec_of`, `gen::one_of`, etc. all resolve from one `use
+//! kind_proptest::gen;`. The [`prelude`](crate::prelude) re-exports the same
+//! names unqualified for the flat import style.
 
 use crate::random::Random;
 use crate::shrinkable::{lazy as lazy_stream, ShrinkIter, Shrinkable};
 use std::rc::Rc;
+
+// --- Built-in type generators, re-exported so `gen::` is the complete namespace.
+pub use crate::generator::boolean::{bool_with, boolean};
+pub use crate::generator::collection::{btree_map_of, btree_set_of, hash_map_of, hash_set_of};
+pub use crate::generator::floating::{floating, floating_with};
+pub use crate::generator::integral::{int_range, integral};
+pub use crate::generator::option::{option_of, option_of_with};
+pub use crate::generator::string::{
+    ascii_char, ascii_string, char_range, string_of, unicode_char, unicode_string,
+};
+pub use crate::generator::vector::vec_of;
 
 /// A generator of shrinkable values.
 pub trait Gen {

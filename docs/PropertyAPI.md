@@ -3,6 +3,15 @@
 > **New to property-based testing?** Start with the [Walkthrough](Walkthrough.md).
 > This page is the complete runner reference.
 
+All snippets assume the namespaced import:
+
+```rust
+use kind_proptest::{gen, gen::Gen, for_all, matrix, Property};
+```
+
+Generators come from the [`gen`](Generators.md) namespace; the runner API
+(`for_all`, `Property`, `matrix!`) lives at the crate root.
+
 ## Overview
 
 A property is an invariant that should hold for every input in a domain. You
@@ -70,9 +79,7 @@ configuration and run it immediately. Panics (fails the test) on the shrunk
 counterexample.
 
 ```rust
-use kind_proptest::prelude::*;
-
-for_all(integral::<i32>(), |x| x.wrapping_mul(2) % 2 == 0);
+for_all(gen::integral::<i32>(), |x| x.wrapping_mul(2) % 2 == 0);
 ```
 
 To configure runs, seed, or shrink budget, construct a `Property` explicitly and
@@ -97,7 +104,7 @@ A property with default configuration (`runs` = 200, no fixed seed,
 Fixes the seed for reproducibility.
 
 ```rust
-Property::new().seed(12345).run(integral::<i32>(), |x| *x == *x);
+Property::new().seed(12345).run(gen::integral::<i32>(), |x| *x == *x);
 ```
 
 If no seed is set, the runner reads `KIND_PROPTEST_SEED` from the environment,
@@ -137,7 +144,7 @@ failure shrinks the input and **panics** with a readable report.
 Property::new()
     .runs(1000)
     .seed(7)
-    .run(vec_of(integral::<i32>(), 0, 16), |v| v.len() <= 16);
+    .run(gen::vec_of(gen::integral::<i32>(), 0, 16), |v| v.len() <= 16);
 ```
 
 ### `Property::check(gen, prop)`
@@ -148,7 +155,7 @@ Like `run`, but returns the failure instead of panicking — useful for assertin
 ```rust
 let failure = Property::new()
     .seed(1)
-    .check(integral::<i32>(), |x| *x < 100)
+    .check(gen::integral::<i32>(), |x| *x < 100)
     .unwrap_err();
 assert_eq!(*failure.shrunk, 100);   // shrinks to exactly the boundary
 ```
@@ -227,12 +234,10 @@ value lists, panicking at the first failing corner. The first argument is a
 anything iterable by value whose items are `Clone`).
 
 A one-list matrix passes each value directly; an N-list matrix (N ≥ 2) passes an
-N-tuple — exactly the shape a [`tuple`](Generators.md#tuples-and-zip) generator
-produces.
+N-tuple — exactly the shape a [`gen::tuple`](Generators.md#tuples-and-zip)
+generator produces.
 
 ```rust
-use kind_proptest::prelude::*;
-
 let commutes = |&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a);
 
 // 3 × 3 = 9 cases; panics on the first that fails
@@ -277,7 +282,7 @@ in debug builds) is caught and reported as a failure, so the predicate body is
 free to use ordinary Rust.
 
 ```rust
-for_all(tuple((integral::<i32>(), integral::<i32>())), |&(a, b)| {
+for_all(gen::tuple((gen::integral::<i32>(), gen::integral::<i32>())), |&(a, b)| {
     assert_eq!(a.wrapping_add(b), b.wrapping_add(a), "addition should commute");
 });
 ```
@@ -293,7 +298,7 @@ for_all(tuple((integral::<i32>(), integral::<i32>())), |&(a, b)| {
 ```rust
 #[test]
 fn addition_is_commutative() {
-    for_all(tuple((integral::<i32>(), integral::<i32>())), |&(a, b)| {
+    for_all(gen::tuple((gen::integral::<i32>(), gen::integral::<i32>())), |&(a, b)| {
         a.wrapping_add(b) == b.wrapping_add(a)
     });
 }
@@ -307,7 +312,7 @@ fn reverse_round_trips() {
     Property::new()
         .runs(500)
         .seed(12345)
-        .run(ascii_string(0, 64), |s| reverse(&reverse(s)) == *s);
+        .run(gen::ascii_string(0, 64), |s| reverse(&reverse(s)) == *s);
 }
 ```
 
@@ -318,7 +323,7 @@ fn reverse_round_trips() {
 fn sum_boundary_shrinks_small() {
     let failure = Property::new()
         .seed(4)
-        .check(vec_of(int_range(0i32, 100), 0, 40), |v| v.iter().sum::<i32>() < 150)
+        .check(gen::vec_of(gen::int_range(0i32, 100), 0, 40), |v| v.iter().sum::<i32>() < 150)
         .unwrap_err();
     assert_eq!(failure.shrunk.iter().sum::<i32>(), 150);
 }

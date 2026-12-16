@@ -11,7 +11,7 @@ trait. Any value a property is checked against must implement `Debug`, because:
 For your own types, derive it alongside `Arbitrary`:
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{for_all, Arbitrary};
 
 #[derive(Debug, Clone, Arbitrary)]
 struct Point { x: i32, y: i32 }

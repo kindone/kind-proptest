@@ -15,17 +15,21 @@ Status: early. See `TODO.md` for the roadmap and
 [`DIFFERENCES.md`](DIFFERENCES.md) for where (and why) behaviour diverges from
 cppproptest.
 
+Generators live in the `gen` namespace; the runner and the `Arbitrary` derive are
+at the crate root. (A flat `use kind_proptest::prelude::*;` is also available —
+see [Getting Started](docs/GettingStarted.md#imports).)
+
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{gen, for_all, Arbitrary};
 
 // strings, vectors and integers shrink to small counterexamples
-for_all(zip(ascii_string(0, 20), vec_of(integral::<i32>(), 0, 10)), |(s, v)| {
+for_all(gen::zip(gen::ascii_string(0, 20), gen::vec_of(gen::integral::<i32>(), 0, 10)), |(s, v)| {
     s.len() <= 20 && v.len() <= 10
 });
 
 // floats are finite unless you ask for NaN / +inf / -inf
-for_all(floating::<f64>(), |x| x.is_finite());
-let _special = floating_with::<f64>(0.1, 0.05, 0.05);
+for_all(gen::floating::<f64>(), |x| x.is_finite());
+let _special = gen::floating_with::<f64>(0.1, 0.05, 0.05);
 
 // derive a generator for your own types; it shrinks field-by-field
 #[derive(Debug, Clone, Arbitrary)]
@@ -45,7 +49,7 @@ for_all(Tree::arbitrary(), |_t| true);
 
 // override any field's generator with #[proptest(gen = ...)]
 #[derive(Debug, Clone, Arbitrary)]
-struct Percent { #[proptest(gen = int_range(0u8, 100))] value: u8 }
+struct Percent { #[proptest(gen = gen::int_range(0u8, 100))] value: u8 }
 for_all(Percent::arbitrary(), |p| p.value <= 100);
 
 // bias enum variant selection with #[proptest(weight = N)] (default 1)

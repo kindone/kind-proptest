@@ -27,6 +27,21 @@ pub mod stateful;
 /// the trait (different namespaces), so one import brings both.
 pub use kind_proptest_macros::Arbitrary;
 
+// --- Driver API at the crate root (cppproptest's `proptest::` role).
+//
+// Generators live in the [`gen`] namespace; the runner, derive, and the
+// stateful/concurrent drivers are re-exported here so a namespaced import reads
+// `use kind_proptest::{gen, for_all, matrix, Property};`. The [`matrix!`] macro
+// is already at the crate root via `#[macro_export]`.
+pub use crate::arbitrary::{Arbitrary, DEFAULT_MAX_LEN};
+pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};
+pub use crate::property::{
+    for_all, Property, PropertyFailure, PropertyResult, DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
+};
+pub use crate::random::Random;
+pub use crate::shrinkable::Shrinkable;
+pub use crate::stateful::{stateful, Action, StatefulFailure, StatefulProperty};
+
 pub mod prelude {
     pub use crate::arbitrary::{Arbitrary, DEFAULT_MAX_LEN};
     pub use kind_proptest_macros::Arbitrary;

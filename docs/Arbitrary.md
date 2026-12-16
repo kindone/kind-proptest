@@ -13,24 +13,28 @@ for `T`. This is what lets `for_all` work with no explicit generator for common
 types, and what `#[derive(Arbitrary)]` implements for your own types.
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{for_all, Arbitrary};
 
 for_all(<(u8, bool)>::arbitrary(), |&(n, b)| n <= u8::MAX && (b || !b));
 ```
+
+`Arbitrary` (both the trait and the derive macro) and the length constant
+`DEFAULT_MAX_LEN` are at the crate root; the generators the derive composes come
+from the [`gen`](Generators.md) namespace.
 
 ## Built-in `Arbitrary` implementations
 
 | Type | Default generator |
 |------|-------------------|
-| `bool` | `boolean()` |
-| `u8`…`u128`, `i8`…`i128`, `usize`, `isize` | `integral::<T>()` |
-| `f32`, `f64` | `floating::<F>()` (finite) |
+| `bool` | `gen::boolean()` |
+| `u8`…`u128`, `i8`…`i128`, `usize`, `isize` | `gen::integral::<T>()` |
+| `f32`, `f64` | `gen::floating::<F>()` (finite) |
 | `char` | a Unicode scalar value |
 | `String` | a string of length `0..=DEFAULT_MAX_LEN` |
-| `Option<T>` | `option_of(T::arbitrary())` |
+| `Option<T>` | `gen::option_of(T::arbitrary())` |
 | `Vec<T>`, `BTreeSet<T>`, `HashSet<T>` | the container of length `0..=DEFAULT_MAX_LEN` |
 | `BTreeMap<K, V>`, `HashMap<K, V>` | the map of length `0..=DEFAULT_MAX_LEN` |
-| tuples up to 6 | `tuple((..))` of the components' arbitraries |
+| tuples up to 6 | `gen::tuple((..))` of the components' arbitraries |
 | `()` | the unit value |
 
 Collection and string defaults use the exported constant `DEFAULT_MAX_LEN`
@@ -45,6 +49,10 @@ on the default.
 Deriving `Arbitrary` generates a default generator for a struct or enum by
 composing the generators of its fields. The type usually also needs `Debug`
 (for failure reports) and `Clone`.
+
+```rust
+use kind_proptest::{gen, for_all, Arbitrary, DEFAULT_MAX_LEN};
+```
 
 ### Structs
 
@@ -83,9 +91,9 @@ for_all(Shape::arbitrary(), |_s| true);
 
 Recursive types (a variant mentions the type itself, directly or through
 `Box`/`Vec`/etc.) are handled with a size budget instead of a fixed depth limit:
-a value spends a shared budget of recursive nodes (`RECURSION_SIZE_BUDGET` = 32)
-across all branches, so even branch-heavy trees stay bounded. Shrinking collapses
-a value toward its base (non-recursive) cases first.
+a value spends a shared budget of recursive nodes (`gen::RECURSION_SIZE_BUDGET`
+= 32) across all branches, so even branch-heavy trees stay bounded. Shrinking
+collapses a value toward its base (non-recursive) cases first.
 
 ```rust
 #[derive(Debug, Clone, Arbitrary)]
@@ -109,12 +117,13 @@ Annotate a field with `#[proptest(...)]` to control how it is generated.
 ### `#[proptest(gen = EXPR)]`
 
 Use a specific generator for this field instead of its `Arbitrary` default.
-`EXPR` is any expression evaluating to a `BoxGen<FieldType>`.
+`EXPR` is any expression evaluating to a `BoxGen<FieldType>` — typically a
+`gen::` call.
 
 ```rust
 #[derive(Debug, Clone, Arbitrary)]
 struct Percent {
-    #[proptest(gen = int_range(0u8, 100))]
+    #[proptest(gen = gen::int_range(0u8, 100))]
     value: u8,
 }
 
@@ -123,11 +132,11 @@ for_all(Percent::arbitrary(), |p| p.value <= 100);
 
 ### `#[proptest(default)]` and `#[proptest(default = EXPR)]`
 
-Pin a field to a constant that is **never generated or shrunk**. `#[proptest(default)]`
-uses `Default::default()`; `#[proptest(default = EXPR)]` uses `EXPR`. The field's
-type need not implement `Arbitrary`, and pinned fields do not count toward the
-6-field limit. This is the right tool for a field that is not under test (a
-cache, a handle, a fixed configuration).
+Pin a field to a constant that is **never generated or shrunk**.
+`#[proptest(default)]` uses `Default::default()`; `#[proptest(default = EXPR)]`
+uses `EXPR`. The field's type need not implement `Arbitrary`, and pinned fields
+do not count toward the 6-field limit. This is the right tool for a field that
+is not under test (a cache, a handle, a fixed configuration).
 
 ```rust
 #[derive(Debug, Clone, Arbitrary)]

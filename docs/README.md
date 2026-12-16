@@ -3,12 +3,12 @@
 ```text
   example-based test                 property-based test
   ------------------                 -------------------
-  let enc = Encoder::new();          for_all(any_string(), |original| {
+  let enc = Encoder::new();          for_all(gen::ascii_string(0, 64), |orig| {
   let dec = Decoder::new();              let enc = Encoder::new();
   let e = enc.encode("dummy");           let dec = Decoder::new();
-  let d = dec.decode(&e);                let e = enc.encode(original);
+  let d = dec.decode(&e);                let e = enc.encode(orig);
   assert_eq!(d, "dummy");                let d = dec.decode(&e);
-                                         assert_eq!(&d, original);
+                                         assert_eq!(&d, orig);
   one hand-picked input              });
                                      hundreds of generated inputs, auto-shrunk
 ```
@@ -21,10 +21,10 @@
 It focuses on usability, with a small, composable surface:
 
 * Out-of-box [generators](Generators.md) for primitives, strings, and standard
-  containers.
+  containers, all under the [`gen`](Generators.md) namespace.
 * A set of [generator combinators](Combinators.md) for building new generators
-  from existing ones — `map`, `filter`, `flat_map`, `one_of`, `chain`,
-  `aggregate`, and more.
+  from existing ones — `.map`, `.filter`, `.flat_map`, `gen::one_of`,
+  `gen::chain`, `gen::aggregate`, and more.
 * [`#[derive(Arbitrary)]`](Arbitrary.md) for your own structs and enums,
   including recursive enums.
 * [Shrinking](Shrinking.md) that reduces a failure to a small, readable
@@ -37,6 +37,29 @@ It focuses on usability, with a small, composable surface:
 
 Get started on the [Getting Started](GettingStarted.md) page, or follow the
 [Walkthrough](Walkthrough.md) to build your first test step by step.
+
+## Two import styles
+
+Generators live in the `gen` namespace; the runner, derive, and the
+stateful/concurrent drivers are at the crate root. Throughout these docs we use
+the **namespaced** style, which keeps a generator's provenance explicit and
+avoids name collisions with your own code:
+
+```rust
+use kind_proptest::{gen, gen::Gen, for_all, matrix, Property};
+
+for_all(gen::int_range(0u8, 100), |n| *n <= 100);
+```
+
+(`gen::Gen` brings the generator trait into scope so the `.map`/`.filter`/
+`.flat_map` methods are callable.) If you prefer the flat style, a single glob
+import brings every name in unqualified — handy for a crate's own test module:
+
+```rust
+use kind_proptest::prelude::*;
+
+for_all(int_range(0u8, 100), |n| *n <= 100);
+```
 
 &nbsp;
 
@@ -60,9 +83,9 @@ The dummy string looks meaningful but carries none. Turn it into a free
 variable and the test generalizes:
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{gen, for_all};
 
-for_all(ascii_string(0, 64), |original| {
+for_all(gen::ascii_string(0, 64), |original| {
     let encoder = MyEncoder::new();
     let decoder = MyDecoder::new();
     let encoded = encoder.encode(original);
@@ -82,10 +105,10 @@ constraint, union, transformation, composition, or dependency with little
 effort:
 
 ```rust
-use kind_proptest::prelude::*;
+use kind_proptest::{gen, gen::Gen, for_all};
 
 // even numbers only, mapped to strings like "<0>", "<-232>", "<493284>"
-let tagged = int_range(i32::MIN, i32::MAX)
+let tagged = gen::int_range(i32::MIN, i32::MAX)
     .filter(|n| n % 2 == 0)
     .map(|n| format!("<{n}>"));
 
