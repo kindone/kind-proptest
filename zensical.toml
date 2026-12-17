@@ -1,0 +1,42 @@
+# Zensical configuration — https://zensical.org/docs/
+#
+# Build locally:   zensical serve   (http://localhost:8000, live reload)
+# Build static:    zensical build --clean   (output in ./site)
+#
+# Confirmed against zensical.org/docs: site_name, site_url, nav, [project.theme].
+# repo_url / repo_name / site_description follow the Material-for-MkDocs
+# compatibility surface; if a future Zensical release rejects a key, drop it.
+
+[project]
+site_name = "kind-proptest"
+site_description = "Property-based testing for Rust — a port of cppproptest."
+site_url = "https://kindone.github.io/kind-proptest/"
+repo_url = "https://github.com/kindone/kind-proptest"
+repo_name = "kindone/kind-proptest"
+
+# docs_dir defaults to "docs/"; our Markdown already lives there.
+# README.md serves as the home page (index).
+nav = [
+  { "Home" = "README.md" },
+  { "Getting Started" = "GettingStarted.md" },
+  { "Walkthrough" = "Walkthrough.md" },
+  { "Property API" = "PropertyAPI.md" },
+  { "Generators" = "Generators.md" },
+  { "Arbitrary" = "Arbitrary.md" },
+  { "Combinators" = "Combinators.md" },
+  { "Shrinking" = "Shrinking.md" },
+  { "Printing" = "Printing.md" },
+  { "Stateful Testing" = "StatefulTesting.md" },
+  { "Concurrency Testing" = "ConcurrencyTesting.md" },
+  { "vs. proptest" = "VsProptest.md" },
+]
+
+[project.theme]
+features = [
+  "navigation.instant",
+  "navigation.tabs",
+  "navigation.sections",
+  "navigation.top",
+  "toc.follow",
+  "content.code.copy",
+]

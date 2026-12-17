@@ -139,6 +139,7 @@ of the domain. See [example-based runners](PropertyAPI.md#example-based-runners)
 * [Printing — the `Debug` requirement](Printing.md)
 * [Stateful testing](StatefulTesting.md)
 * [Concurrency testing](ConcurrencyTesting.md)
+* [kind-proptest vs. proptest](VsProptest.md) — affordance and philosophy
 
 For where (and why) behaviour diverges from cppproptest, see
 [`../DIFFERENCES.md`](../DIFFERENCES.md).

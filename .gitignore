@@ -1,3 +1,9 @@
 /target
 Cargo.lock.bak
 .DS_Store
+
+# Zensical documentation build output
+/site
+
+# Python virtualenv for the Zensical CLI
+/.venv

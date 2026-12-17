@@ -49,13 +49,23 @@ input sources:
 | [`property(pred)`](#propertypred) | Bind a predicate into a chainable [`BoundProperty`](#boundproperty) builder. |
 | [`product!(lists…)`](#product) | Expand per-component lists into a `Vec` of their Cartesian product. |
 
+### Attribute macros
+
+Sugar that turns a function into a `#[test]` running the body as a property;
+see [Attribute macros](#attribute-macros-1).
+
+| Attribute | Expands to | Inputs |
+|-----------|------------|--------|
+| [`#[for_all(name in gen, …)]`](#attribute-macros-1) | `for_all(tuple((…)), closure)` | random |
+| [`#[matrix_of(name in [list], …)]`](#attribute-macros-1) | `Property::new().examples(product!(…), closure)` | Cartesian product of fixed lists |
+
 ### `Property` constructor and config
 
 | Method | Description | Default |
 |--------|-------------|---------|
 | [`Property::new()`](#propertynew) | A property with default configuration. | — |
 | [`.seed(u64)`](#propertyseedseed) | Fix the seed for reproducibility. | clock / `KIND_PROPTEST_SEED` |
-| [`.runs(usize)`](#propertyrunsn) | Number of generated inputs. | `DEFAULT_RUNS` = 200 |
+| [`.runs(usize)`](#propertyrunsn) | Number of generated inputs. | `KIND_PROPTEST_RUNS` / `DEFAULT_RUNS` = 200 |
 | [`.max_shrink_steps(usize)`](#propertymax_shrink_stepsn) | Ceiling on shrink candidates tried. | `DEFAULT_MAX_SHRINK_STEPS` = 100_000 |
 
 ### Runners
@@ -143,8 +153,15 @@ seed and a `reproduce with KIND_PROPTEST_SEED=<n>` line.
 
 ### `Property::runs(n)`
 
-Number of generated inputs to check. The exported constant `DEFAULT_RUNS`
-(= 200) is the default.
+Number of generated inputs to check. If left unset, the runner reads
+`KIND_PROPTEST_RUNS` from the environment; otherwise the exported constant
+`DEFAULT_RUNS` (= 200) applies. A pinned `.runs(n)` wins over the env var — the
+same precedence as [`seed`](#propertyseedseed).
+
+```sh
+KIND_PROPTEST_RUNS=5000 cargo test   # deeper nightly run
+KIND_PROPTEST_RUNS=20   cargo test   # fast PR smoke run
+```
 
 ### `Property::max_shrink_steps(n)`
 
@@ -357,6 +374,52 @@ property(|s: &String| reverse(&reverse(s)) == *s)
 > "property failed on example" with that exact value); use `.examples(..)` /
 > `product!` for a table or grid. Don't wrap a single case as
 > `.examples([v])` — `.example(v)` says what you mean.
+
+&nbsp;
+
+---
+
+## Attribute macros { #attribute-macros-1 }
+
+`#[for_all]` and `#[matrix_of]` are proptest-style sugar over the functional
+runners. Put the inputs in the attribute as `name in <generator-or-list>`
+bindings, leave the function's parameter list **empty**, and the names are
+injected into the body as owned, by-value locals. The macro rewrites the function
+into a `#[test]`, so the annotated function *is* the test.
+
+```rust
+use kind_proptest::prelude::*;
+
+#[for_all(x in int_range(0i64, 1000), y in integral::<i64>())]
+fn add_commutes() {
+    assert_eq!(x.wrapping_add(y), y.wrapping_add(x));   // random exploration
+}
+
+#[matrix_of(a in [0i64, i64::MIN, i64::MAX], b in [0i64, 1, -1, i64::MAX])]
+fn add_commutes_on_corners() {
+    assert_eq!(a.wrapping_add(b), b.wrapping_add(a));   // exhaustive over the grid
+}
+```
+
+| Attribute | Expands to | Runner |
+|-----------|------------|--------|
+| `#[for_all(x in g, y in h)]` | `for_all(gen::tuple((g, h)), \|v\| …)` | random, shrinks |
+| `#[matrix_of(x in [..], y in [..])]` | `Property::new().examples(product!([..], [..]), \|v\| …)` | Cartesian product, no shrinking |
+
+A single binding skips the `tuple`/`product!` wrapping. The body may end in `()`,
+a `bool`, or a `Result<(), E>`, and may assert with ordinary `assert!` — a panic
+is caught and (for `#[for_all]`) shrunk, exactly as with the functional runners.
+Component types must be `Clone` (generated values generally are). Other
+attributes pass through, so `#[should_panic]`, `#[ignore]`, and doc comments work
+on the annotated function.
+
+> **Why `#[matrix_of]` and not `#[matrix]`?** An attribute macro shares the
+> *macro namespace* with the existing [`matrix!`](#matrix) bang macro, so
+> `#[matrix]` would collide with it. The attribute keeps the `matrix` root and
+> appends `_of` (read "the matrix *of* these axes"). `#[for_all]` needs no suffix:
+> its namesake [`for_all`](#for_allgen-prop) is a *function* (value namespace), so
+> the macro slot was free. The rule: an attribute reuses its functional name, and
+> appends `_of` only when that name is already a bang macro.
 
 &nbsp;
 
