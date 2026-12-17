@@ -482,10 +482,12 @@ impl<F> BoundProperty<F> {
 /// ```
 ///
 /// One list yields a `Vec<T>`; N ≥ 2 lists yield a `Vec<(T1, …, Tn)>`, exactly
-/// the shape a [`tuple`](crate::gen::tuple) generator produces. Lists are any
-/// expression iterable by reference whose items are `Clone` (arrays, `Vec`s,
-/// ranges). The product is enumerated with the first list varying slowest.
-/// Supports up to 8 dimensions.
+/// the shape a [`tuple`](crate::gen::tuple) generator produces. Each list is an
+/// expression that is iterable *by reference* (`&list`) and whose items are
+/// `Clone` — arrays, `Vec`s, and slices qualify. A lazy iterator such as a
+/// `Range` does not; materialize it first (e.g. `(0..3).collect::<Vec<_>>()`).
+/// The product is enumerated with the first list varying slowest. Supports up
+/// to 8 dimensions.
 #[macro_export]
 macro_rules! product {
     ($($list:expr),+ $(,)?) => {{
