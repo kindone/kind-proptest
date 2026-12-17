@@ -20,12 +20,17 @@ at the crate root. (A flat `use kind_proptest::prelude::*;` is also available â€
 see [Getting Started](docs/GettingStarted.md#imports).)
 
 ```rust
-use kind_proptest::{gen, for_all, Arbitrary};
+use kind_proptest::{gen, for_all, property, product, Arbitrary};
 
 // strings, vectors and integers shrink to small counterexamples
 for_all(gen::zip(gen::ascii_string(0, 20), gen::vec_of(gen::integral::<i32>(), 0, 10)), |(s, v)| {
     s.len() <= 20 && v.len() <= 10
 });
+
+// one predicate, both fixed guarantees and open exploration, in a single chain
+property(|&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a))
+    .examples(product!([0, i32::MIN, i32::MAX], [0, 1, -1]))   // exhaustive corners
+    .for_all(gen::tuple((gen::integral(), gen::integral())));  // random search
 
 // floats are finite unless you ask for NaN / +inf / -inf
 for_all(gen::floating::<f64>(), |x| x.is_finite());

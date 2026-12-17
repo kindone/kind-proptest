@@ -6,11 +6,12 @@
 All snippets assume the namespaced import:
 
 ```rust
-use kind_proptest::{gen, gen::Gen, for_all, matrix, Property};
+use kind_proptest::{gen, gen::Gen, for_all, property, matrix, product, Property};
 ```
 
 Generators come from the [`gen`](Generators.md) namespace; the runner API
-(`for_all`, `Property`, `matrix!`) lives at the crate root.
+(`for_all`, `property`, `Property`, `matrix!`, `product!`) lives at the crate
+root.
 
 ## Overview
 
@@ -27,13 +28,26 @@ The runner has three ways to supply inputs to one predicate:
              Cartesian product      -> matrix! (+ examples / check_examples)
 ```
 
+There are two styles for driving a predicate, and they share the same three
+input sources:
+
+- **Property-first** — build a [`Property`](#property), then call a runner with
+  the predicate as an argument: `Property::new().run(gen, pred)`. Good when the
+  predicate is a one-off closure.
+- **Predicate-first** — bind the predicate once with [`property(pred)`](#propertypred)
+  and chain runners on it: `property(pred).example(..).for_all(gen)`. Good when
+  **one** predicate should carry both fixed guarantees and open exploration;
+  pair it with [`product!`](#product) for an exhaustive grid of corners.
+
 ## Quick reference
 
-### Free function
+### Free functions and macros
 
-| Function | Description |
-|----------|-------------|
+| Item | Description |
+|------|-------------|
 | [`for_all(gen, prop)`](#for_allgen-prop) | Build a default `Property` and run it immediately; panics on failure. |
+| [`property(pred)`](#propertypred) | Bind a predicate into a chainable [`BoundProperty`](#boundproperty) builder. |
+| [`product!(lists…)`](#product) | Expand per-component lists into a `Vec` of their Cartesian product. |
 
 ### `Property` constructor and config
 
@@ -55,6 +69,17 @@ The runner has three ways to supply inputs to one predicate:
 | [`.examples(iter, prop)`](#propertyexamplesvalues-prop) | a table of values | panics at first failing case | `()` |
 | [`.check_examples(iter, prop)`](#propertycheck_examplesvalues-prop) | a table of values | returns the first failure | `Result<(), PropertyFailure<T>>` |
 | [`matrix!(prop, pred, lists…)`](#matrix) | Cartesian product | panics at first failing corner | `()` |
+
+### `BoundProperty` (predicate-first) builder
+
+`property(pred)` returns this; every method returns `Self`, so runners stack.
+
+| Method | Inputs | On failure |
+|--------|--------|------------|
+| [`.for_all(gen)`](#boundproperty) | random | panics with a report |
+| [`.example(value)`](#boundproperty) | one explicit value | panics |
+| [`.examples(iter)`](#boundproperty) | a table of values (pair with [`product!`](#product)) | panics at first failing case |
+| `.seed(u64)` / `.runs(usize)` / `.max_shrink_steps(usize)` | config, applied to every later runner | — |
 
 ### Predicate return types
 
@@ -247,6 +272,92 @@ matrix!(Property::new(), &commutes, [0, i32::MIN, i32::MAX], [0, i32::MIN, i32::
 `matrix!` supports up to 8 dimensions. For a single dimension or a precomputed
 list of cases, use [`examples`](#propertyexamplesvalues-prop) instead.
 
+Under the hood `matrix!` is just sugar for `.examples(product!(lists…))` — see
+[`product!`](#product) if you want the grid as a plain value you can reuse,
+inspect, or drop into a [predicate-first chain](#propertypred).
+
+&nbsp;
+
+---
+
+## `product!` { #product }
+
+Expands two or more per-component value lists into a `Vec` of their **Cartesian
+product**, with the first list varying slowest — the same visiting order as
+[`matrix!`](#matrix). Because it is an ordinary *expression*, it slots directly
+into a method call argument, which is what lets a predicate-first chain stay
+exhaustive without variadic generics.
+
+```rust
+// Two dimensions -> a Vec of 2-tuples.
+let grid = product!([0, i32::MIN, i32::MAX], [0, 1, -1]);
+// => vec![(0,0), (0,1), (0,-1), (i32::MIN,0), …, (i32::MAX,-1)]
+
+// A single dimension yields the elements themselves, not 1-tuples.
+let scalars = product!([10, 20, 30]);   // => vec![10, 20, 30]
+```
+
+It borrows each list and clones the elements it selects, so the source lists are
+left intact and non-`Copy` values (e.g. `String`, `Vec`) work. `product!`
+supports up to 8 dimensions.
+
+The N-list form (N ≥ 2) produces N-tuples — exactly the shape a
+[`gen::tuple`](Generators.md#tuples-and-zip) generator produces — so the same
+predicate reads a `product!` grid and a `for_all` generator identically:
+
+```rust
+property(|&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a))
+    .examples(product!([0, i32::MIN, i32::MAX], [0, 1, -1]))   // fixed corners
+    .for_all(gen::tuple((gen::integral(), gen::integral())));  // then explore
+```
+
+&nbsp;
+
+---
+
+## `property(pred)` { #propertypred }
+
+Binds a predicate once and returns a [`BoundProperty`](#boundproperty) whose
+runners chain, so a **single** predicate carries both fixed guarantees and open
+exploration. This mirrors the predicate-first stacking of cppproptest's
+`property(pred).forAll().matrix()...`.
+
+```rust
+property(|&(a, b): &(i64, i64)| a.wrapping_add(b) == b.wrapping_add(a))
+    .example((2, 3))                                           // one witness
+    .examples(product!([0, i64::MIN, i64::MAX], [0, 1, -1]))   // a grid
+    .for_all(gen::tuple((gen::integral(), gen::integral())));  // exploration
+```
+
+### `BoundProperty` { #boundproperty }
+
+The builder returned by [`property`](#propertypred). Each runner infers its input
+type from its **own** argument (the generator's value or the example value), so
+no turbofish is needed, and each returns `Self` for further chaining.
+
+| Method | Equivalent property-first call |
+|--------|-------------------------------|
+| `.for_all(gen)` | [`.run(gen, pred)`](#propertyrungen-prop) |
+| `.example(value)` | [`.example(value, pred)`](#propertyexamplevalue-prop) |
+| `.examples(iter)` | [`.examples(iter, pred)`](#propertyexamplesvalues-prop) |
+| `.seed(n)` / `.runs(n)` / `.max_shrink_steps(n)` | the matching [`Property`](#property) setter |
+
+All runners **panic** on failure (there are no `check_*` forms on the builder —
+reach for [`Property::check`](#propertycheckgen-prop) and friends when you want a
+`Result` back). Config setters apply to every runner that follows them:
+
+```rust
+property(|s: &String| reverse(&reverse(s)) == *s)
+    .runs(500)
+    .seed(12345)
+    .for_all(gen::ascii_string(0, 64));
+```
+
+> **Singular vs. plural.** Use `.example(v)` for a hand-picked witness (it reports
+> "property failed on example" with that exact value); use `.examples(..)` /
+> `product!` for a table or grid. Don't wrap a single case as
+> `.examples([v])` — `.example(v)` says what you mean.
+
 &nbsp;
 
 ---
@@ -340,6 +451,17 @@ fn addition_commutes_on_boundaries() {
         [i32::MIN, 0, i32::MAX],
         [i32::MIN, 0, i32::MAX]
     );
+}
+```
+
+### Guarantees and exploration in one chain
+
+```rust
+#[test]
+fn addition_commutes() {
+    property(|&(a, b): &(i64, i64)| a.wrapping_add(b) == b.wrapping_add(a))
+        .examples(product!([0, i64::MIN, i64::MAX], [0, 1, -1]))   // exhaustive corners
+        .for_all(gen::tuple((gen::integral(), gen::integral())));  // random search
 }
 ```
 

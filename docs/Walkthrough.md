@@ -9,7 +9,7 @@ These docs use the namespaced style — generators via the `gen` namespace, the
 driver API at the crate root:
 
 ```rust
-use kind_proptest::{gen, gen::Gen, for_all, matrix, Property};
+use kind_proptest::{gen, gen::Gen, for_all, property, matrix, product, Property};
 ```
 
 `gen::Gen` makes the `.map`/`.filter`/`.flat_map` methods callable. Add
@@ -118,8 +118,8 @@ panic — handy for asserting that a bug *is* found. See
 ## Step 7: Pinning specific cases
 
 When specific values must always hold — spec examples, boundaries, past bugs —
-pin them with `matrix!` (Cartesian product) or `example` (one case), reusing the
-same predicate you give `for_all`:
+pin them with `matrix!` (a Cartesian product) or `example` (one case), reusing
+the same predicate you give `for_all`:
 
 ```rust
 #[test]
@@ -136,6 +136,23 @@ fn addition_commutes_everywhere() {
 
 This replaces the anti-pattern of pinning a seed to "capture" an interesting
 case: the case is named directly, and exploration stays free.
+
+Often the guarantees and the exploration read better as **one chain** on a
+predicate bound with `property(..)`. Build the grid with `product!` and hand it
+to `.examples`, then follow with `.for_all`:
+
+```rust
+#[test]
+fn addition_commutes_everywhere() {
+    property(|&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a))
+        .examples(product!([0, i32::MIN, i32::MAX], [0, 1, -1]))   // fixed corners
+        .for_all(gen::tuple((gen::integral(), gen::integral())));  // then explore
+}
+```
+
+Use `.example(v)` for a single named witness and `.examples(..)` / `product!`
+for a table or grid — don't wrap one case as `.examples([v])`. The two styles
+are equivalent; the [Property API](PropertyAPI.md#propertypred) covers both.
 
 ## Step 8: Handling failures and shrinking
 
@@ -230,7 +247,7 @@ for_all(gen::vec_of(gen::integral::<i32>(), 0, 32), |v| {
 | "no method named `map`/`filter`/`flat_map`" | bring the generator trait into scope with `use kind_proptest::gen::Gen;`. |
 | Test runs too slowly | lower `.runs(...)`, shrink the generator's size bounds, or move expensive cases to a separate test. |
 | Too many inputs rejected by `.filter` | generate valid values directly instead of filtering. |
-| Need specific values covered | add them with [`matrix!` / `example`](PropertyAPI.md#example-based-runners). |
+| Need specific values covered | add them with [`example` / `examples` / `product!`](PropertyAPI.md#example-based-runners), or chain them on [`property(..)`](PropertyAPI.md#propertypred). |
 | Counterexample looks non-minimal | ensure the type has a faithful [`Debug`](Printing.md); raise `max_shrink_steps` if the report says it stopped at budget. |
 
 ## Next steps
