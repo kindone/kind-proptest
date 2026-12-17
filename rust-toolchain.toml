@@ -1,0 +1,6 @@
+# Pin the toolchain and required components so every contributor and CI run
+# uses the same Rust, rustfmt, and clippy. rustup auto-installs these on the
+# first `cargo` invocation in this workspace.
+[toolchain]
+channel = "stable"
+components = ["rustfmt", "clippy"]
