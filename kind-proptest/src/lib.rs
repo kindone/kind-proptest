@@ -36,7 +36,8 @@ pub use kind_proptest_macros::Arbitrary;
 pub use crate::arbitrary::{Arbitrary, DEFAULT_MAX_LEN};
 pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};
 pub use crate::property::{
-    for_all, Property, PropertyFailure, PropertyResult, DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
+    for_all, property, BoundProperty, Property, PropertyFailure, PropertyResult,
+    DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
 };
 pub use crate::random::Random;
 pub use crate::shrinkable::Shrinkable;
@@ -62,9 +63,10 @@ pub mod prelude {
     };
     pub use crate::generator::vector::vec_of;
     pub use crate::property::{
-        for_all, Property, PropertyFailure, PropertyResult, DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
+        for_all, property, BoundProperty, Property, PropertyFailure, PropertyResult,
+        DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
     };
-    pub use crate::matrix;
+    pub use crate::{matrix, product};
     pub use crate::random::Random;
     pub use crate::shrinkable::Shrinkable;
     pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};

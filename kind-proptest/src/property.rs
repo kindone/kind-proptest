@@ -375,18 +375,165 @@ where
     Property::new().run(gen, prop)
 }
 
-/// Runs a property against every case in the Cartesian product of explicit
-/// value lists, panicking on the first case that fails.
+/// A property whose predicate is bound once, so the runners
+/// ([`for_all`](BoundProperty::for_all), [`example`](BoundProperty::example),
+/// [`examples`](BoundProperty::examples)) can be *chained* on it — mirroring
+/// cppproptest's `property(callable).forAll(...).matrix(...).example(...)`.
+/// Build one with [`property`].
+///
+/// Each runner executes immediately and panics on the first failure, so a chain
+/// reads as "these fixed cases must hold, then explore":
+///
+/// ```
+/// use kind_proptest::prelude::*;
+/// property(|&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a))
+///     .examples(product!([0, i32::MIN, i32::MAX], [0, 1, -1]))   // guaranteed corners
+///     .for_all(tuple((integral::<i32>(), integral::<i32>())));   // then explore
+/// ```
+///
+/// The predicate's argument type is inferred from each runner's own argument
+/// (the generator's value, or the example value), not from the closure — so no
+/// turbofish is needed.
+pub struct BoundProperty<F> {
+    config: Property,
+    pred: F,
+}
+
+/// Binds `pred` into a [`BoundProperty`] so runners can be chained on it. The
+/// configuration setters ([`runs`](BoundProperty::runs),
+/// [`seed`](BoundProperty::seed), [`max_shrink_steps`](BoundProperty::max_shrink_steps))
+/// also chain and apply to every subsequent runner.
+pub fn property<F>(pred: F) -> BoundProperty<F> {
+    BoundProperty { config: Property::new(), pred }
+}
+
+impl<F> BoundProperty<F> {
+    /// Sets the seed for every subsequent runner. See [`Property::seed`].
+    pub fn seed(mut self, seed: u64) -> Self {
+        self.config = self.config.seed(seed);
+        self
+    }
+
+    /// Sets the run count for every subsequent [`for_all`](Self::for_all). See
+    /// [`Property::runs`].
+    pub fn runs(mut self, runs: usize) -> Self {
+        self.config = self.config.runs(runs);
+        self
+    }
+
+    /// Sets the shrink-step budget for every subsequent runner. See
+    /// [`Property::max_shrink_steps`].
+    pub fn max_shrink_steps(mut self, n: usize) -> Self {
+        self.config = self.config.max_shrink_steps(n);
+        self
+    }
+
+    /// Runs the bound predicate over random inputs from `gen`; panics on the
+    /// shrunk counterexample. Returns `self` for chaining.
+    pub fn for_all<G, R>(self, gen: G) -> Self
+    where
+        G: Gen,
+        G::Value: Debug,
+        F: Fn(&G::Value) -> R,
+        R: PropertyResult,
+    {
+        self.config.run(gen, &self.pred);
+        self
+    }
+
+    /// Runs the bound predicate against one explicit `value`; panics on failure.
+    /// Returns `self` for chaining.
+    pub fn example<T, R>(self, value: T) -> Self
+    where
+        T: Debug + 'static,
+        F: Fn(&T) -> R,
+        R: PropertyResult,
+    {
+        self.config.example(value, &self.pred);
+        self
+    }
+
+    /// Runs the bound predicate against each value in `values`, stopping at the
+    /// first failing case; panics on that failure. Pair with [`product!`] for a
+    /// Cartesian product. Returns `self` for chaining.
+    pub fn examples<T, R, I>(self, values: I) -> Self
+    where
+        T: Debug + 'static,
+        I: IntoIterator<Item = T>,
+        F: Fn(&T) -> R,
+        R: PropertyResult,
+    {
+        self.config.examples(values, &self.pred);
+        self
+    }
+}
+
+/// Builds the Cartesian product of per-component value lists **as data** — a
+/// `Vec` of tuples — without running anything. Because it is an *expression*,
+/// it slots anywhere a list of cases is expected, most usefully into
+/// [`examples`](Property::examples) / [`BoundProperty::examples`], where it
+/// chains cleanly:
+///
+/// ```
+/// use kind_proptest::prelude::*;
+/// property(|&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a))
+///     .examples(product!([0, i32::MIN, i32::MAX], [0, 1, -1]))
+///     .for_all(tuple((integral::<i32>(), integral::<i32>())));
+/// ```
+///
+/// One list yields a `Vec<T>`; N ≥ 2 lists yield a `Vec<(T1, …, Tn)>`, exactly
+/// the shape a [`tuple`](crate::gen::tuple) generator produces. Lists are any
+/// expression iterable by reference whose items are `Clone` (arrays, `Vec`s,
+/// ranges). The product is enumerated with the first list varying slowest.
+/// Supports up to 8 dimensions.
+#[macro_export]
+macro_rules! product {
+    ($($list:expr),+ $(,)?) => {{
+        let mut __cases = ::std::vec::Vec::new();
+        $crate::__product_dims!(
+            __cases
+            ()
+            (__p0 __p1 __p2 __p3 __p4 __p5 __p6 __p7)
+            $($list),+
+        );
+        __cases
+    }};
+}
+
+/// Implementation detail of [`product!`]: peels one value list per recursion,
+/// binding each to a distinct pool ident, then pushes the tuple of accumulated
+/// bindings onto the case vector. Not part of the public API.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __product_dims {
+    // base: exactly one accumulated binding -> push it directly (scalar case)
+    ($cases:ident ($b:ident) ($($pool:ident)*)) => {
+        $cases.push(::core::clone::Clone::clone($b));
+    };
+    // base: two or more bindings -> push them as a tuple
+    ($cases:ident ($($b:ident)+) ($($pool:ident)*)) => {
+        $cases.push(($(::core::clone::Clone::clone($b),)+));
+    };
+    // peel one list, bind each item (by reference) to the next pool ident, recurse
+    ($cases:ident ($($b:ident)*) ($v:ident $($pool:ident)*) $list:expr $(, $rest:expr)*) => {
+        for $v in &$list {
+            $crate::__product_dims!($cases ($($b)* $v) ($($pool)*) $($rest),*);
+        }
+    };
+}
+
+/// Runs a predicate against every case in the Cartesian product of explicit
+/// value lists, panicking on the first case that fails. Sugar for
+/// `prop.examples(product!(lists…), pred)`.
 ///
 /// The first argument is a [`Property`], the second the predicate, and the rest
-/// are per-component value lists (arrays or anything iterable by value, whose
-/// items are `Clone`). A property of one component receives each value directly;
-/// a property of N ≥ 2 components receives an N-tuple, exactly as a
-/// [`tuple`](crate::gen::tuple) generator would produce.
+/// are per-component value lists. A property of one component receives each
+/// value directly; a property of N ≥ 2 components receives an N-tuple.
 ///
 /// This is the deterministic, exhaustive complement to [`for_all`]: pair them so
 /// one predicate gets both a fixed grid of must-pass cases and open random
-/// exploration.
+/// exploration. For chaining on a bound predicate, prefer
+/// [`product!`] + [`BoundProperty::examples`].
 ///
 /// ```
 /// use kind_proptest::prelude::*;
@@ -398,36 +545,7 @@ where
 /// ```
 #[macro_export]
 macro_rules! matrix {
-    ($prop:expr, $pred:expr, $($list:expr),+ $(,)?) => {{
-        let __matrix_prop = $prop;
-        let __matrix_pred = $pred;
-        $crate::__matrix_dims!(
-            (__matrix_prop, __matrix_pred)
-            ()
-            (__m0 __m1 __m2 __m3 __m4 __m5 __m6 __m7)
-            $($list),+
-        );
-    }};
-}
-
-/// Implementation detail of [`matrix!`]: peels one value list per recursion,
-/// binding each to a distinct pool ident, then calls `example` on the tuple of
-/// accumulated bindings. Not part of the public API.
-#[macro_export]
-#[doc(hidden)]
-macro_rules! __matrix_dims {
-    // base: exactly one accumulated binding -> pass it directly (scalar property)
-    (($prop:expr, $pred:expr) ($b:ident) ($($pool:ident)*)) => {
-        $prop.example($b.clone(), &$pred);
-    };
-    // base: two or more bindings -> pass them as a tuple
-    (($prop:expr, $pred:expr) ($($b:ident)+) ($($pool:ident)*)) => {
-        $prop.example(($($b.clone(),)+), &$pred);
-    };
-    // peel one list, bind its item with the next pool ident, recurse on the rest
-    (($prop:expr, $pred:expr) ($($b:ident)*) ($v:ident $($pool:ident)*) $list:expr $(, $rest:expr)*) => {
-        for $v in $list {
-            $crate::__matrix_dims!(($prop, $pred) ($($b)* $v) ($($pool)*) $($rest),*);
-        }
+    ($prop:expr, $pred:expr, $($list:expr),+ $(,)?) => {
+        $prop.examples($crate::product!($($list),+), $pred)
     };
 }

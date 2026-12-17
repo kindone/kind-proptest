@@ -122,3 +122,95 @@ fn matrix_panics_on_the_first_failing_corner() {
     // 2 + 200 is not < 100, so this corner of the grid fails.
     matrix!(Property::new(), |&(a, b): &(i32, i32)| a + b < 100, [1, 2], [1, 200]);
 }
+
+// ----- product!: the Cartesian product as a plain value ---------------------
+
+#[test]
+fn product_builds_the_cartesian_product() {
+    // First list varies slowest, matching `matrix!`'s visiting order.
+    let got = product!([1, 2, 3], [10, 20]);
+    let want = vec![(1, 10), (1, 20), (2, 10), (2, 20), (3, 10), (3, 20)];
+    assert_eq!(got, want);
+}
+
+#[test]
+fn product_single_dimension_is_a_scalar_list() {
+    // One dimension yields the elements themselves, not 1-tuples.
+    let got = product!([10, 20, 30]);
+    assert_eq!(got, vec![10, 20, 30]);
+}
+
+#[test]
+fn product_supports_more_than_two_dimensions() {
+    let got = product!([1, 2], [3, 4], [5, 6]);
+    let want = vec![
+        (1, 3, 5),
+        (1, 3, 6),
+        (1, 4, 5),
+        (1, 4, 6),
+        (2, 3, 5),
+        (2, 3, 6),
+        (2, 4, 5),
+        (2, 4, 6),
+    ];
+    assert_eq!(got, want);
+}
+
+#[test]
+fn product_borrows_its_lists_without_consuming_them() {
+    // Owned, non-Copy values: `product!` must iterate by reference and clone,
+    // leaving the source lists usable afterwards.
+    let left = vec![String::from("a"), String::from("b")];
+    let right = vec![String::from("x"), String::from("y")];
+    let got = product!(left, right);
+    assert_eq!(
+        got,
+        vec![
+            (String::from("a"), String::from("x")),
+            (String::from("a"), String::from("y")),
+            (String::from("b"), String::from("x")),
+            (String::from("b"), String::from("y")),
+        ]
+    );
+    // The inputs survive — they were not moved into the product.
+    assert_eq!(left.len(), 2);
+    assert_eq!(right.len(), 2);
+}
+
+// ----- property(): a predicate-bound builder with chained runners -----------
+
+#[test]
+fn property_chains_fixed_cases_then_exploration() {
+    // One predicate, both guarantees: exhaustive corners via `product!`, then
+    // open random search — all in a single chain, no turbofish.
+    property(commutes)
+        .examples(product!([0i64, i64::MIN, i64::MAX], [0i64, 1, -1]))
+        .for_all(tuple((integral::<i64>(), integral::<i64>())));
+}
+
+#[test]
+fn property_config_setters_chain_before_runners() {
+    let runs = Cell::new(0u32);
+    property(|_: &(i64, i64)| {
+        runs.set(runs.get() + 1);
+        true
+    })
+    .seed(1234)
+    .runs(7)
+    .for_all(tuple((integral::<i64>(), integral::<i64>())));
+    assert_eq!(runs.get(), 7, "the chained run count should take effect");
+}
+
+#[test]
+fn property_single_example_in_a_chain() {
+    property(commutes).example((2i64, 3i64)).example((5i64, 8i64));
+}
+
+#[test]
+#[should_panic(expected = "property failed on example")]
+fn property_short_circuits_on_a_failing_example_before_exploration() {
+    // The failing example panics first; the trailing `for_all` is never reached.
+    property(|&x: &i32| x != 7)
+        .examples(product!([1, 7, 9]))
+        .for_all(integral::<i32>());
+}
