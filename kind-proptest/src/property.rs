@@ -130,7 +130,9 @@ pub const DEFAULT_MAX_SHRINK_STEPS: usize = 100_000;
 /// Property configuration.
 #[derive(Clone, Debug)]
 pub struct Property {
-    runs: usize,
+    /// `None` means "unset": fall back to `KIND_PROPTEST_RUNS`, then
+    /// [`DEFAULT_RUNS`]. A `runs()` call pins it and wins over the env var.
+    runs: Option<usize>,
     seed: Option<u64>,
     max_shrink_steps: usize,
 }
@@ -138,7 +140,7 @@ pub struct Property {
 impl Default for Property {
     fn default() -> Self {
         Property {
-            runs: DEFAULT_RUNS,
+            runs: None,
             seed: None,
             max_shrink_steps: DEFAULT_MAX_SHRINK_STEPS,
         }
@@ -150,8 +152,10 @@ impl Property {
         Self::default()
     }
 
+    /// Fixes the run count (otherwise `KIND_PROPTEST_RUNS`, otherwise
+    /// [`DEFAULT_RUNS`]). A pinned value wins over the env var.
     pub fn runs(mut self, runs: usize) -> Self {
-        self.runs = runs;
+        self.runs = Some(runs);
         self
     }
 
@@ -164,6 +168,21 @@ impl Property {
     pub fn max_shrink_steps(mut self, n: usize) -> Self {
         self.max_shrink_steps = n;
         self
+    }
+
+    /// Resolves the run count: a pinned [`runs`](Self::runs), else
+    /// `KIND_PROPTEST_RUNS`, else [`DEFAULT_RUNS`]. Mirrors
+    /// [`resolve_seed`](Self::resolve_seed)'s precedence (pinned wins over env).
+    fn resolve_runs(&self) -> usize {
+        if let Some(r) = self.runs {
+            return r;
+        }
+        if let Ok(v) = std::env::var("KIND_PROPTEST_RUNS") {
+            if let Ok(r) = v.trim().parse() {
+                return r;
+            }
+        }
+        DEFAULT_RUNS
     }
 
     fn resolve_seed(&self) -> u64 {
@@ -194,6 +213,7 @@ impl Property {
     {
         install_quiet_hook();
         let seed = self.resolve_seed();
+        let runs = self.resolve_runs();
         let mut rng = Random::new(seed);
         let run_one = |v: &G::Value| -> Option<String> {
             match run_silently(|| prop(v).failure()) {
@@ -202,7 +222,7 @@ impl Property {
             }
         };
 
-        for run in 0..self.runs {
+        for run in 0..runs {
             let shr = gen.generate(&mut rng);
             if let Some(msg) = run_one(shr.value()) {
                 let (shrunk, message, steps, stopped) = self.shrink(shr.clone(), msg, &run_one);
@@ -404,7 +424,10 @@ pub struct BoundProperty<F> {
 /// [`seed`](BoundProperty::seed), [`max_shrink_steps`](BoundProperty::max_shrink_steps))
 /// also chain and apply to every subsequent runner.
 pub fn property<F>(pred: F) -> BoundProperty<F> {
-    BoundProperty { config: Property::new(), pred }
+    BoundProperty {
+        config: Property::new(),
+        pred,
+    }
 }
 
 impl<F> BoundProperty<F> {
