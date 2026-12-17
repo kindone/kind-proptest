@@ -43,7 +43,12 @@
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{parse_macro_input, parse_quote, Data, DeriveInput, Fields, GenericParam, Ident, Index, Type};
+use syn::{
+    parse::{Parse, ParseStream},
+    parse_macro_input, parse_quote,
+    punctuated::Punctuated,
+    Data, DeriveInput, Expr, Fields, GenericParam, Ident, Index, ItemFn, Token, Type,
+};
 
 #[proc_macro_derive(Arbitrary, attributes(proptest))]
 pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
@@ -57,7 +62,10 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
         }
         Data::Enum(e) => {
             if e.variants.is_empty() {
-                return err(&name, "derive(Arbitrary) cannot generate a value for an empty enum");
+                return err(
+                    &name,
+                    "derive(Arbitrary) cannot generate a value for an empty enum",
+                );
             }
             // Split variants by whether any field refers back to the enum. A
             // recursive enum is built with `recursive` (depth-bounded generation
@@ -145,7 +153,8 @@ pub fn derive_arbitrary(input: TokenStream) -> TokenStream {
     for p in &mut generics.params {
         if let GenericParam::Type(tp) = p {
             if gen_types.iter().any(|t| type_mentions(t, &tp.ident)) {
-                tp.bounds.push(parse_quote!(::kind_proptest::arbitrary::Arbitrary));
+                tp.bounds
+                    .push(parse_quote!(::kind_proptest::arbitrary::Arbitrary));
                 tp.bounds.push(parse_quote!(::core::clone::Clone));
             } else {
                 // Still required for `Self: 'static` (the return type is
@@ -382,4 +391,194 @@ fn tokens_mention(ts: TokenStream2, name: &Ident) -> bool {
 
 fn err(at: &Ident, msg: &str) -> TokenStream {
     syn::Error::new_spanned(at, msg).to_compile_error().into()
+}
+
+// ---------------------------------------------------------------------------
+// Attribute macros: `#[for_all]` and `#[matrix_of]`
+//
+// Both take a comma-separated list of `name in <expr>` bindings in the
+// attribute and an empty-parameter function whose body is the property. The
+// binding names are injected into the body as owned, by-value locals (cloned
+// out of the reference the runner passes), so a body reads exactly as if the
+// names were ordinary function parameters.
+//
+//   #[for_all(x in int_range(0, 1000), y in integral::<i32>())]
+//   fn commutes() { assert_eq!(x + y, y + x); }
+//
+//   #[matrix_of(x in [0, i32::MIN, i32::MAX], y in [0, 1, -1])]
+//   fn commutes_on_corners() { assert_eq!(x.wrapping_add(y), y.wrapping_add(x)); }
+//
+// `#[for_all]` expands to `kind_proptest::for_all(tuple((gx, gy)), closure)`;
+// `#[matrix_of]` to `Property::new().examples(product!(lx, ly), closure)`. A
+// single binding skips the tuple/product wrapping. The two share one expander
+// (`expand`) and differ only in how the right-hand sides are wired to a runner.
+//
+// Naming convention: an attribute reuses its functional/bang name; when that
+// name is already a bang macro (so the macro-namespace slot is taken), the
+// attribute keeps the same root and appends `_of`. Hence the matrix runner's
+// attribute is `#[matrix_of]` — `#[matrix]` would clash with the `matrix!` bang
+// macro. `#[for_all]` needs no suffix: the `for_all` of the same name is a
+// function (value namespace), so the macro slot was free.
+// ---------------------------------------------------------------------------
+
+/// One `name in <expr>` binding from a `#[for_all]` / `#[matrix_of]` attribute.
+struct Binding {
+    name: Ident,
+    _in: Token![in],
+    expr: Expr,
+}
+
+impl Parse for Binding {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        Ok(Binding {
+            name: input.parse()?,
+            _in: input.parse()?,
+            expr: input.parse()?,
+        })
+    }
+}
+
+/// The full `name in …, name in …` binding list.
+struct Bindings {
+    items: Punctuated<Binding, Token![,]>,
+}
+
+impl Parse for Bindings {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        Ok(Bindings {
+            items: Punctuated::parse_terminated(input)?,
+        })
+    }
+}
+
+enum Mode {
+    ForAll,
+    Matrix,
+}
+
+/// Runs the bound property over random inputs: each `name in <generator>`
+/// supplies one generator, combined into a `tuple(..)` for two or more. The
+/// annotated function must have an empty parameter list; declare inputs in the
+/// attribute. The body may end in `()`, a `bool`, or a `Result<(), E>`, and may
+/// assert with ordinary `assert!` / `assert_eq!` (a panic is caught and
+/// shrunk). Component types must be `Clone` (generated values generally are).
+///
+/// ```ignore
+/// #[for_all(x in int_range(0, 1000), y in integral::<i32>())]
+/// fn add_commutes() {
+///     assert_eq!(x + y, y + x);
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn for_all(attr: TokenStream, item: TokenStream) -> TokenStream {
+    expand(attr, item, Mode::ForAll)
+}
+
+/// Runs the bound property against the Cartesian product of explicit value
+/// lists: each `name in [list]` supplies one dimension, exactly as the
+/// [`matrix!`](../kind_proptest/macro.matrix.html) bang form does. Deterministic
+/// and exhaustive over the grid, with no generation or shrinking — the
+/// table-driven complement to [`macro@for_all`]. The same empty-parameter /
+/// injected-names / `Clone` rules apply.
+///
+/// This is the attribute form of [`matrix!`](../kind_proptest/macro.matrix.html).
+/// It keeps the `matrix` root and appends `_of` (reading "the matrix *of* these
+/// axes") because `#[matrix]` would clash with the `matrix!` bang macro in the
+/// macro namespace.
+///
+/// ```ignore
+/// #[matrix_of(x in [0, i32::MIN, i32::MAX], y in [0, 1, -1])]
+/// fn add_commutes_on_corners() {
+///     assert_eq!(x.wrapping_add(y), y.wrapping_add(x));
+/// }
+/// ```
+#[proc_macro_attribute]
+pub fn matrix_of(attr: TokenStream, item: TokenStream) -> TokenStream {
+    expand(attr, item, Mode::Matrix)
+}
+
+fn expand(attr: TokenStream, item: TokenStream, mode: Mode) -> TokenStream {
+    let bindings = match syn::parse::<Bindings>(attr) {
+        Ok(b) => b,
+        Err(e) => return e.to_compile_error().into(),
+    };
+    let func = match syn::parse::<ItemFn>(item) {
+        Ok(f) => f,
+        Err(e) => return e.to_compile_error().into(),
+    };
+
+    let binds: Vec<&Binding> = bindings.items.iter().collect();
+    if binds.is_empty() {
+        return err(
+            &func.sig.ident,
+            "expected at least one `name in <generator-or-list>` binding in the attribute",
+        );
+    }
+    if !func.sig.inputs.is_empty() {
+        return syn::Error::new_spanned(
+            &func.sig.inputs,
+            "leave the parameter list empty; declare inputs in the attribute as `name in <generator-or-list>`",
+        )
+        .to_compile_error()
+        .into();
+    }
+
+    let names: Vec<&Ident> = binds.iter().map(|b| &b.name).collect();
+    let exprs: Vec<&Expr> = binds.iter().map(|b| &b.expr).collect();
+    let n = binds.len();
+
+    // Bind each name to an owned value cloned out of the reference the runner
+    // passes. One binding gets the value directly; several destructure a tuple.
+    let bind_names = if n == 1 {
+        let nm = names[0];
+        quote! { let #nm = ::core::clone::Clone::clone(__values); }
+    } else {
+        let lets = (0..n).map(|i| {
+            let nm = names[i];
+            let idx = Index::from(i);
+            quote! { let #nm = ::core::clone::Clone::clone(&__values.#idx); }
+        });
+        quote! { #(#lets)* }
+    };
+
+    let body = &func.block;
+    let closure = quote! {
+        |__values| {
+            #bind_names
+            #body
+        }
+    };
+
+    let runner = match mode {
+        Mode::ForAll if n == 1 => {
+            let g = exprs[0];
+            quote! { ::kind_proptest::for_all(#g, #closure); }
+        }
+        Mode::ForAll => {
+            quote! {
+                ::kind_proptest::for_all(
+                    ::kind_proptest::gen::tuple((#(#exprs),*)),
+                    #closure,
+                );
+            }
+        }
+        Mode::Matrix => {
+            quote! {
+                ::kind_proptest::Property::new()
+                    .examples(::kind_proptest::product!(#(#exprs),*), #closure);
+            }
+        }
+    };
+
+    let attrs = &func.attrs;
+    let vis = &func.vis;
+    let name = &func.sig.ident;
+    quote! {
+        #[test]
+        #(#attrs)*
+        #vis fn #name() {
+            #runner
+        }
+    }
+    .into()
 }

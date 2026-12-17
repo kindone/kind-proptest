@@ -42,21 +42,25 @@ pub use crate::property::{
 pub use crate::random::Random;
 pub use crate::shrinkable::Shrinkable;
 pub use crate::stateful::{stateful, Action, StatefulFailure, StatefulProperty};
+// Attribute-macro forms of the runners. `#[for_all]` lives in the macro
+// namespace, so it coexists with the `for_all` *function* of the same name.
+// The matrix runner's attribute is `#[matrix_of]`: an attribute named `matrix`
+// would clash with the `matrix!` bang macro (both in the macro namespace), so
+// the attribute keeps the root and appends `_of`.
+pub use kind_proptest_macros::{for_all, matrix_of};
 
 pub mod prelude {
     pub use crate::arbitrary::{Arbitrary, DEFAULT_MAX_LEN};
-    pub use kind_proptest_macros::Arbitrary;
+    pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};
     pub use crate::gen::{
         accumulate, aggregate, chain, derive, element_of, element_of_weighted, just, lazy, one_of,
         one_of_weighted, recursive, rest, tuple, weighted, zip, BoxGen, Gen, TupleGen, Weighted,
         RECURSION_SIZE_BUDGET,
     };
     pub use crate::generator::boolean::{bool_with, boolean};
+    pub use crate::generator::collection::{btree_map_of, btree_set_of, hash_map_of, hash_set_of};
     pub use crate::generator::floating::{floating, floating_with};
     pub use crate::generator::integral::{int_range, integral};
-    pub use crate::generator::collection::{
-        btree_map_of, btree_set_of, hash_map_of, hash_set_of,
-    };
     pub use crate::generator::option::{option_of, option_of_with};
     pub use crate::generator::string::{
         ascii_char, ascii_string, char_range, string_of, unicode_char, unicode_string,
@@ -66,9 +70,10 @@ pub mod prelude {
         for_all, property, BoundProperty, Property, PropertyFailure, PropertyResult,
         DEFAULT_MAX_SHRINK_STEPS, DEFAULT_RUNS,
     };
-    pub use crate::{matrix, product};
     pub use crate::random::Random;
     pub use crate::shrinkable::Shrinkable;
-    pub use crate::concurrent::{concurrent, CcAction, ConcurrentFailure, ConcurrentProperty};
     pub use crate::stateful::{stateful, Action, StatefulFailure, StatefulProperty};
+    pub use crate::{matrix, product};
+    pub use kind_proptest_macros::Arbitrary;
+    pub use kind_proptest_macros::{for_all, matrix_of};
 }
