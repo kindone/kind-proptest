@@ -8,6 +8,7 @@
 //! for_all(<(u8, Option<bool>, Vec<i16>)>::arbitrary(), |(_n, _o, v)| v.len() <= 16);
 //! ```
 
+use crate::gen::{just, tuple};
 use crate::gen::{BoxGen, Gen};
 use crate::generator::boolean::boolean;
 use crate::generator::collection::{btree_map_of, btree_set_of, hash_map_of, hash_set_of};
@@ -16,7 +17,6 @@ use crate::generator::integral::integral;
 use crate::generator::option::option_of;
 use crate::generator::string::{unicode_char, unicode_string};
 use crate::generator::vector::vec_of;
-use crate::gen::{just, tuple};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
@@ -178,8 +178,14 @@ mod tests {
             some |= v.iter().any(|o| o.is_some());
             none |= v.iter().any(|o| o.is_none());
         }
-        assert!(empty && nonempty, "Vec never reached both empty and non-empty");
-        assert!(some && none, "inner Option never reached both Some and None");
+        assert!(
+            empty && nonempty,
+            "Vec never reached both empty and non-empty"
+        );
+        assert!(
+            some && none,
+            "inner Option never reached both Some and None"
+        );
         let m = <BTreeMap<u8, bool>>::arbitrary();
         assert!(m.generate(&mut rng).value().len() <= DEFAULT_MAX_LEN);
     }
@@ -198,7 +204,11 @@ mod tests {
             neg |= c < 0;
             pos |= c > 0;
         }
-        assert!(firsts.len() > 100, "first component barely varies: {}", firsts.len());
+        assert!(
+            firsts.len() > 100,
+            "first component barely varies: {}",
+            firsts.len()
+        );
         assert!(b_t && b_f, "bool component did not reach both values");
         assert!(neg && pos, "i16 component did not reach both signs");
     }

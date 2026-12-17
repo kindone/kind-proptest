@@ -8,3 +8,12 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/kindone/kind-proptest"
 authors = ["Won-Wook Hong"]
+
+# A property-testing library stores closures everywhere: generators, shrink
+# steppers, and stateful/concurrent actions are all `Rc<dyn Fn(..) -> ..>` or
+# `impl Fn(..) -> ..`. Clippy's `type_complexity` fires on these by design, but
+# factoring them into aliases only adds indirection to private, doc-invisible
+# signatures. Allowing it workspace-wide covers the lib and every test/example
+# target uniformly (an inner `#![allow]` would not reach integration tests).
+[workspace.lints.clippy]
+type_complexity = "allow"

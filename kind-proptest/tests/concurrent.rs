@@ -113,7 +113,11 @@ fn concurrent_additive_map_matches_sequential_model() {
             let e = model.entry(*k).or_insert(0);
             *e = e.wrapping_add(*d);
         }
-        assert_eq!(*m.lock().unwrap(), model, "diverged from the commutative-sum model");
+        assert_eq!(
+            *m.lock().unwrap(),
+            model,
+            "diverged from the commutative-sum model"
+        );
     })
     .seed(2)
     .runs(CC_RUNS)
@@ -159,14 +163,21 @@ fn concurrent_data_race_is_found_and_reported() {
     .retries(CC_RETRIES_RACY)
     .postcheck(move |a: &AtomicU64| {
         let want = issued_check.load(Ordering::SeqCst);
-        assert_eq!(a.load(Ordering::Relaxed), want, "lost an increment to a race");
+        assert_eq!(
+            a.load(Ordering::Relaxed),
+            want,
+            "lost an increment to a race"
+        );
     })
     .seed(7)
     .runs(CC_RUNS)
     .check()
     .unwrap_err();
 
-    assert!(failure.message.contains("lost an increment"), "report lacks the invariant: {failure}");
+    assert!(
+        failure.message.contains("lost an increment"),
+        "report lacks the invariant: {failure}"
+    );
     assert_eq!(
         failure.rears.len(),
         CC_THREADS,

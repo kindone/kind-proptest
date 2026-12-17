@@ -290,14 +290,17 @@ mod tests {
 
     fn push_gen(bug: bool) -> BoxGen<Action<Stack, Vec<i32>>> {
         int_range(0i32, 99).map(move |&v| {
-            Action::new(format!("push({v})"), move |s: &mut Stack, m: &mut Vec<i32>| {
-                // the "bug": values above 90 are silently dropped by the SUT
-                if !(bug && v > 90) {
-                    s.data.push(v);
-                }
-                m.push(v);
-                assert_eq!(s.data.len(), m.len(), "size diverged after push");
-            })
+            Action::new(
+                format!("push({v})"),
+                move |s: &mut Stack, m: &mut Vec<i32>| {
+                    // the "bug": values above 90 are silently dropped by the SUT
+                    if !(bug && v > 90) {
+                        s.data.push(v);
+                    }
+                    m.push(v);
+                    assert_eq!(s.data.len(), m.len(), "size diverged after push");
+                },
+            )
         })
     }
 

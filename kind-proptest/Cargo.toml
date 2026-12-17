@@ -11,3 +11,6 @@ categories = ["development-tools::testing"]
 
 [dependencies]
 kind-proptest-macros = { path = "../kind-proptest-macros", version = "0.1.0" }
+
+[lints]
+workspace = true

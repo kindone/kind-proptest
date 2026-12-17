@@ -21,7 +21,12 @@ fn commutes(&(a, b): &(i64, i64)) -> bool {
 fn addition_commutes_on_fixed_corners_and_under_exploration() {
     // Deterministic witnesses: the corners that a random run might take a long
     // time to hit are guaranteed here, exhaustively.
-    matrix!(Property::new(), commutes, [0, i64::MIN, i64::MAX], [0, 1, -1, i64::MAX]);
+    matrix!(
+        Property::new(),
+        commutes,
+        [0, i64::MIN, i64::MAX],
+        [0, 1, -1, i64::MAX]
+    );
     // Open exploration with the very same predicate.
     Property::new().run(tuple((integral::<i64>(), integral::<i64>())), commutes);
 }
@@ -30,7 +35,9 @@ fn addition_commutes_on_fixed_corners_and_under_exploration() {
 
 #[test]
 fn example_accepts_a_known_good_case() {
-    assert!(Property::new().check_example((2i64, 3i64), commutes).is_ok());
+    assert!(Property::new()
+        .check_example((2i64, 3i64), commutes)
+        .is_ok());
 }
 
 #[test]
@@ -41,14 +48,23 @@ fn check_example_reports_the_explicit_value_without_a_seed() {
         .expect_err("7 != 7 is false");
 
     // An example is never shrunk and carries no reproducing seed.
-    assert!(!failure.generated, "should be flagged as an explicit example");
+    assert!(
+        !failure.generated,
+        "should be flagged as an explicit example"
+    );
     assert_eq!(failure.shrink_steps, 0, "an example is not shrunk");
-    assert_eq!(*failure.shrunk, 7, "the reported value is exactly the one given");
+    assert_eq!(
+        *failure.shrunk, 7,
+        "the reported value is exactly the one given"
+    );
 
     let report = format!("{failure}");
     assert!(report.contains("on example"), "report: {report}");
     assert!(report.contains("value:  7"), "report: {report}");
-    assert!(!report.contains("seed"), "an example has no seed to report: {report}");
+    assert!(
+        !report.contains("seed"),
+        "an example has no seed to report: {report}"
+    );
 }
 
 // ----- examples: a table of cases, in order --------------------------------
@@ -61,7 +77,11 @@ fn examples_runs_every_case_in_the_table() {
         runs.set(runs.get() + 1);
         commutes(pair)
     });
-    assert_eq!(runs.get(), table.len() as u32, "every table case should run");
+    assert_eq!(
+        runs.get(),
+        table.len() as u32,
+        "every table case should run"
+    );
 }
 
 #[test]
@@ -74,7 +94,11 @@ fn check_examples_stops_at_the_first_failing_case() {
     });
     assert!(result.is_err());
     assert_eq!(runs.get(), 3, "should stop as soon as a case fails");
-    assert_eq!(*result.unwrap_err().shrunk, 3, "the failing case is reported verbatim");
+    assert_eq!(
+        *result.unwrap_err().shrunk,
+        3,
+        "the failing case is reported verbatim"
+    );
 }
 
 // ----- matrix!: the Cartesian product of per-component lists ----------------
@@ -91,7 +115,10 @@ fn matrix_visits_the_full_cartesian_product() {
     let mut got = seen.into_inner();
     got.sort();
     let want = vec![(1, 10), (1, 20), (2, 10), (2, 20), (3, 10), (3, 20)];
-    assert_eq!(got, want, "every (a, b) combination should be visited exactly once");
+    assert_eq!(
+        got, want,
+        "every (a, b) combination should be visited exactly once"
+    );
 }
 
 #[test]
@@ -120,7 +147,12 @@ fn single_dimension_matrix_passes_a_scalar() {
 #[should_panic(expected = "property failed on example")]
 fn matrix_panics_on_the_first_failing_corner() {
     // 2 + 200 is not < 100, so this corner of the grid fails.
-    matrix!(Property::new(), |&(a, b): &(i32, i32)| a + b < 100, [1, 2], [1, 200]);
+    matrix!(
+        Property::new(),
+        |&(a, b): &(i32, i32)| a + b < 100,
+        [1, 2],
+        [1, 200]
+    );
 }
 
 // ----- product!: the Cartesian product as a plain value ---------------------
@@ -203,7 +235,9 @@ fn property_config_setters_chain_before_runners() {
 
 #[test]
 fn property_single_example_in_a_chain() {
-    property(commutes).example((2i64, 3i64)).example((5i64, 8i64));
+    property(commutes)
+        .example((2i64, 3i64))
+        .example((5i64, 8i64));
 }
 
 #[test]

@@ -16,10 +16,16 @@ pub fn floating_with<F: Float>(nan_prob: f64, pos_inf_prob: f64, neg_inf_prob: f
         ("pos_inf_prob", pos_inf_prob),
         ("neg_inf_prob", neg_inf_prob),
     ] {
-        assert!((0.0..=1.0).contains(&p), "{name} must be in [0, 1], got {p}");
+        assert!(
+            (0.0..=1.0).contains(&p),
+            "{name} must be in [0, 1], got {p}"
+        );
     }
     let total = nan_prob + pos_inf_prob + neg_inf_prob;
-    assert!(total <= 1.0, "probabilities must sum to at most 1, got {total}");
+    assert!(
+        total <= 1.0,
+        "probabilities must sum to at most 1, got {total}"
+    );
 
     BoxGen::from_fn(move |rng| {
         if total > 0.0 {

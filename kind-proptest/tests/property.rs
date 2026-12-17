@@ -22,8 +22,13 @@ use kind_proptest::prelude::*;
 #[test]
 fn addition_commutes_on_corners_and_under_exploration() {
     let commutes = |&(a, b): &(i32, i32)| a.wrapping_add(b) == b.wrapping_add(a);
-    matrix!(Property::new(), &commutes, [0, 1, -1, i32::MIN, i32::MAX], [0, 1, -1, i32::MIN, i32::MAX]);
-    Property::new().run(tuple((integral::<i32>(), integral::<i32>())), &commutes);
+    matrix!(
+        Property::new(),
+        &commutes,
+        [0, 1, -1, i32::MIN, i32::MAX],
+        [0, 1, -1, i32::MIN, i32::MAX]
+    );
+    Property::new().run(tuple((integral::<i32>(), integral::<i32>())), commutes);
 }
 
 #[test]
@@ -44,7 +49,10 @@ fn full_shrink_is_not_flagged_as_budget_stopped() {
         .check(integral::<i32>(), |x| *x < BOUNDARY)
         .unwrap_err();
     assert_eq!(*failure.shrunk, BOUNDARY);
-    assert!(!failure.shrink_stopped_at_budget, "reached the minimum, not a budget stop");
+    assert!(
+        !failure.shrink_stopped_at_budget,
+        "reached the minimum, not a budget stop"
+    );
 }
 
 #[test]
@@ -58,7 +66,10 @@ fn tiny_budget_is_reported_as_stopped_early() {
         .check(integral::<i32>(), |x| *x < BOUNDARY)
         .unwrap_err();
     assert!(failure.shrink_steps <= 1);
-    assert!(failure.shrink_stopped_at_budget, "should report the budget stop");
+    assert!(
+        failure.shrink_stopped_at_budget,
+        "should report the budget stop"
+    );
     assert!(
         format!("{failure}").contains("stopped at step budget"),
         "the report should mention the budget stop"
@@ -101,7 +112,11 @@ fn vec_sum_failure_shrinks_small() {
         })
         .unwrap_err();
     assert_eq!(failure.shrunk.iter().sum::<i32>(), SUM_BOUNDARY);
-    assert!(failure.shrunk.len() <= MAX_MINIMAL_MEMBERS, "got {:?}", failure.shrunk);
+    assert!(
+        failure.shrunk.len() <= MAX_MINIMAL_MEMBERS,
+        "got {:?}",
+        failure.shrunk
+    );
 }
 
 #[test]
@@ -174,8 +189,14 @@ fn flat_map_shrinks_reproducibly() {
 fn floats_are_finite_by_default() {
     // An absence witness: the default float generator must never emit a special
     // value, so draw many and confirm every one is finite.
-    Property::new().seed(10).runs(REACH_DRAWS).run(floating::<f64>(), |x| x.is_finite());
-    Property::new().seed(11).runs(REACH_DRAWS).run(floating::<f32>(), |x| x.is_finite());
+    Property::new()
+        .seed(10)
+        .runs(REACH_DRAWS)
+        .run(floating::<f64>(), |x| x.is_finite());
+    Property::new()
+        .seed(11)
+        .runs(REACH_DRAWS)
+        .run(floating::<f32>(), |x| x.is_finite());
 }
 
 #[test]
@@ -204,9 +225,21 @@ fn float_special_probabilities() {
     }
     let n = (FREQ_DRAWS * SEEDS.len()) as f64;
     let ratio = |c: u32| c as f64 / n;
-    assert!((ratio(nan) - P_NAN).abs() < TOLERANCE, "nan ratio {}", ratio(nan));
-    assert!((ratio(pos) - P_POS_INF).abs() < TOLERANCE, "+inf ratio {}", ratio(pos));
-    assert!((ratio(neg) - P_NEG_INF).abs() < TOLERANCE, "-inf ratio {}", ratio(neg));
+    assert!(
+        (ratio(nan) - P_NAN).abs() < TOLERANCE,
+        "nan ratio {}",
+        ratio(nan)
+    );
+    assert!(
+        (ratio(pos) - P_POS_INF).abs() < TOLERANCE,
+        "+inf ratio {}",
+        ratio(pos)
+    );
+    assert!(
+        (ratio(neg) - P_NEG_INF).abs() < TOLERANCE,
+        "-inf ratio {}",
+        ratio(neg)
+    );
 
     // Degenerate case: all weight on NaN yields NaN for certain.
     let all_nan = floating_with::<f32>(1.0, 0.0, 0.0);
@@ -253,9 +286,11 @@ fn string_failure_shrinks_to_minimal_length() {
 fn unicode_strings_respect_length_bounds() {
     const MIN_LEN: usize = 2;
     const MAX_LEN: usize = 8;
-    Property::new().seed(14).run(unicode_string(MIN_LEN, MAX_LEN), |s| {
-        (MIN_LEN..=MAX_LEN).contains(&s.chars().count()) && !s.contains('\0')
-    });
+    Property::new()
+        .seed(14)
+        .run(unicode_string(MIN_LEN, MAX_LEN), |s| {
+            (MIN_LEN..=MAX_LEN).contains(&s.chars().count()) && !s.contains('\0')
+        });
 }
 
 #[test]
@@ -323,17 +358,27 @@ fn string_min_len_is_respected_while_shrinking() {
     let min_seen = Cell::new(usize::MAX);
     let mut failures = 0;
     for seed in 0..SWEEP_SEEDS {
-        let result = Property::new().seed(seed).check(ascii_string(MIN_LEN, MAX_LEN), |s| {
-            min_seen.set(min_seen.get().min(s.chars().count()));
-            !s.ends_with('e') // a genuine "bug" that shrinking has to chase
-        });
+        let result = Property::new()
+            .seed(seed)
+            .check(ascii_string(MIN_LEN, MAX_LEN), |s| {
+                min_seen.set(min_seen.get().min(s.chars().count()));
+                !s.ends_with('e') // a genuine "bug" that shrinking has to chase
+            });
         if let Err(f) = result {
             failures += 1;
-            assert!(f.shrunk.len() >= MIN_LEN, "shrunk outside domain: {:?}", f.shrunk);
+            assert!(
+                f.shrunk.len() >= MIN_LEN,
+                "shrunk outside domain: {:?}",
+                f.shrunk
+            );
         }
     }
     assert!(failures > 0, "the property should fail for some seeds");
-    assert!(min_seen.get() >= MIN_LEN, "property saw a string of length {}", min_seen.get());
+    assert!(
+        min_seen.get() >= MIN_LEN,
+        "property saw a string of length {}",
+        min_seen.get()
+    );
 }
 
 #[test]
@@ -404,6 +449,10 @@ fn map_values_shrink_even_when_entries_could_be_removed() {
                 |m| m.len() < MIN_LEN,
             )
             .unwrap_err();
-        assert!(failure.shrunk.values().all(|v| *v == 0), "{:?}", failure.shrunk);
+        assert!(
+            failure.shrunk.values().all(|v| *v == 0),
+            "{:?}",
+            failure.shrunk
+        );
     }
 }

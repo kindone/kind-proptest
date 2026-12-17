@@ -344,7 +344,7 @@ mod tests {
     #[test]
     fn locked_counter_is_always_consistent() {
         // Every inc is preserved, so the final count equals the number of incs.
-        concurrent(|| Mutex::new(0u64), || locked_inc())
+        concurrent(|| Mutex::new(0u64), locked_inc)
             .threads(4)
             .action_count(0, 12)
             .retries(8)

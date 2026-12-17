@@ -88,7 +88,10 @@ fn aggregate_shrinks_stay_valid_dependent_chains() {
         );
         failures += r.is_err() as u32;
     }
-    assert!(!saw_invalid.get(), "property was called with an invalid chain");
+    assert!(
+        !saw_invalid.get(),
+        "property was called with an invalid chain"
+    );
     assert!(failures > 0, "the property should fail for some seeds");
 }
 
@@ -131,7 +134,12 @@ const ACC_MAX_STEPS: usize = 8;
 fn accumulate_result_within_reachable_envelope() {
     let envelope = 0..=(ACC_STEP_MAX * ACC_MAX_STEPS as i32);
     Property::new().run(
-        accumulate(just(WALK_START), |&p| int_range(p, p + ACC_STEP_MAX), 0, ACC_MAX_STEPS),
+        accumulate(
+            just(WALK_START),
+            |&p| int_range(p, p + ACC_STEP_MAX),
+            0,
+            ACC_MAX_STEPS,
+        ),
         move |last| envelope.contains(last),
     );
 }
@@ -147,9 +155,10 @@ fn accumulate_shrinks_to_fewest_steps() {
     const STEP_CAP: usize = 30;
     for k in 1..=MAX_FAIL_THRESHOLD {
         let failure = Property::new()
-            .check(accumulate(just(WALK_START), |&p| just(p + 1), 0, STEP_CAP), move |last| {
-                *last < k
-            })
+            .check(
+                accumulate(just(WALK_START), |&p| just(p + 1), 0, STEP_CAP),
+                move |last| *last < k,
+            )
             .unwrap_err();
         assert_eq!(*failure.shrunk, k, "k={k}");
     }
@@ -174,7 +183,11 @@ fn int_range_values_and_shrinks_stay_in_bounds_over_random_ranges() {
     // Nested property: the outer run generates the range bounds *and* the seed
     // the inner sampling uses, so no hand-rolled RNG mixing is needed.
     Property::new().run(
-        tuple((int_range(-SPAN, SPAN), int_range(-SPAN, SPAN), int_range(0u64, u64::MAX))),
+        tuple((
+            int_range(-SPAN, SPAN),
+            int_range(-SPAN, SPAN),
+            int_range(0u64, u64::MAX),
+        )),
         |&(a, b, seed)| {
             let (lo, hi) = (a.min(b), a.max(b));
             let g = int_range(lo, hi);
@@ -239,7 +252,9 @@ fn lazy_recursive_generator_terminates_and_stays_in_domain() {
             rest(lazy(move || nat(base_weight)).map(|n| n + 1)),
         ])
     }
-    Property::new().runs(REACH_DRAWS).run(nat(BASE_WEIGHT), |&n| n < DEPTH_CAP);
+    Property::new()
+        .runs(REACH_DRAWS)
+        .run(nat(BASE_WEIGHT), |&n| n < DEPTH_CAP);
 }
 
 // ----- element_of_weighted -------------------------------------------------

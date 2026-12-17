@@ -183,7 +183,10 @@ impl<T: 'static> Shrinkable<T> {
 
     /// Appends `then(node)` after the shrinks of every node in the tree
     /// (continues after a *horizontal* dead end).
-    pub fn concat(&self, then: impl Fn(&Shrinkable<T>) -> ShrinkIter<T> + 'static) -> Shrinkable<T> {
+    pub fn concat(
+        &self,
+        then: impl Fn(&Shrinkable<T>) -> ShrinkIter<T> + 'static,
+    ) -> Shrinkable<T> {
         self.concat_rc(Rc::new(then))
     }
 
@@ -204,7 +207,10 @@ impl<T: 'static> Shrinkable<T> {
 
     /// Continues with `then(leaf)` once a leaf of the tree is reached
     /// (continues after a *vertical* dead end).
-    pub fn and_then(&self, then: impl Fn(&Shrinkable<T>) -> ShrinkIter<T> + 'static) -> Shrinkable<T> {
+    pub fn and_then(
+        &self,
+        then: impl Fn(&Shrinkable<T>) -> ShrinkIter<T> + 'static,
+    ) -> Shrinkable<T> {
         self.and_then_rc(Rc::new(then))
     }
 
@@ -214,14 +220,14 @@ impl<T: 'static> Shrinkable<T> {
         if is_leaf {
             Shrinkable {
                 value: self.value.clone(),
-            regrow: None,
+                regrow: None,
                 shrinks: Rc::new(move || then(&copy)),
             }
         } else {
             let shrinks = self.shrinks.clone();
             Shrinkable {
                 value: self.value.clone(),
-            regrow: None,
+                regrow: None,
                 shrinks: Rc::new(move || {
                     let t = then.clone();
                     Box::new(shrinks().map(move |s| s.and_then_rc(t.clone())))

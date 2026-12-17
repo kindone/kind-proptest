@@ -126,8 +126,10 @@ struct Dict {
     ignore_overwrite: bool,
 }
 
-fn dict_actions() -> impl Fn(&Dict, &std::collections::BTreeMap<u8, u8>) -> BoxGen<Action<Dict, std::collections::BTreeMap<u8, u8>>>
-{
+fn dict_actions() -> impl Fn(
+    &Dict,
+    &std::collections::BTreeMap<u8, u8>,
+) -> BoxGen<Action<Dict, std::collections::BTreeMap<u8, u8>>> {
     // A deliberately small key space (0..=KEY_MAX) so that two independent puts
     // land on the same key often enough for the overwrite bug to surface.
     const KEY_MAX: u8 = 20;
@@ -166,9 +168,13 @@ fn dict_actions() -> impl Fn(&Dict, &std::collections::BTreeMap<u8, u8>) -> BoxG
 // @type:    stateful  @quality: correctness
 #[test]
 fn correct_dict_holds() {
-    stateful(Dict::default, |_| std::collections::BTreeMap::new(), dict_actions())
-        .seed(3)
-        .run();
+    stateful(
+        Dict::default,
+        |_| std::collections::BTreeMap::new(),
+        dict_actions(),
+    )
+    .seed(3)
+    .run();
 }
 
 // Feature:  the overwrite bug shrinks to two puts on the same key with
@@ -231,17 +237,20 @@ fn list_actions() -> impl Fn(&List, &List) -> BoxGen<Action<List, List>> {
         }
         let len = sut.len();
         let set = tuple((int_range(0usize, len - 1), int_range(0u32, 100))).map(move |&(i, v)| {
-            Action::new(format!("set({i},{v})"), move |s: &mut List, m: &mut List| {
-                if i < s.len() {
-                    s[i] = v;
-                    m[i] = v;
-                    // BUG: a non-last set also duplicates the element in the SUT
-                    if i + 1 < s.len() {
-                        s.push(v);
+            Action::new(
+                format!("set({i},{v})"),
+                move |s: &mut List, m: &mut List| {
+                    if i < s.len() {
+                        s[i] = v;
+                        m[i] = v;
+                        // BUG: a non-last set also duplicates the element in the SUT
+                        if i + 1 < s.len() {
+                            s.push(v);
+                        }
                     }
-                }
-                assert_eq!(s, m, "list diverged after set");
-            })
+                    assert_eq!(s, m, "list diverged after set");
+                },
+            )
         });
         one_of(vec![push, set])
     }
@@ -262,7 +271,11 @@ fn state_dependent_set_bug_shrinks_to_minimum() {
         .unwrap_err();
     assert_eq!(
         failure.actions,
-        vec!["push(0)".to_string(), "push(0)".to_string(), "set(0,0)".to_string()],
+        vec![
+            "push(0)".to_string(),
+            "push(0)".to_string(),
+            "set(0,0)".to_string()
+        ],
         "{failure}"
     );
     assert!(failure.message.contains("diverged after set"));

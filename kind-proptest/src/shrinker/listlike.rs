@@ -169,7 +169,10 @@ fn bulk<E: 'static>(
 /// Last-element shrinking is offered via `concat` (after the length shrinks at
 /// *every* node), not `and_then` (only at leaves), so it stays reachable even
 /// when the counterexample needs a length greater than `min_size`.
-pub fn shrink_aggregate<E: Clone + 'static>(chain: Elems<E>, min_size: usize) -> Shrinkable<Vec<E>> {
+pub fn shrink_aggregate<E: Clone + 'static>(
+    chain: Elems<E>,
+    min_size: usize,
+) -> Shrinkable<Vec<E>> {
     let chain = Rc::new(chain);
     length_tree(chain, min_size)
         .concat(|node| last_element(node.value_rc()))
@@ -334,7 +337,10 @@ mod tests {
         let s = shrink_aggregate(elems(&[5, 9]), 2);
         let mut all = vec![];
         all_values(&s, &mut all);
-        assert!(all.contains(&vec![5, 0]), "last element should reach 0: {all:?}");
+        assert!(
+            all.contains(&vec![5, 0]),
+            "last element should reach 0: {all:?}"
+        );
         assert!(
             all.iter().all(|v| v.len() == 2 && v[0] == 5),
             "first element must stay fixed: {all:?}"
@@ -352,4 +358,3 @@ mod tests {
         }
     }
 }
-

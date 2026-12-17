@@ -45,9 +45,9 @@ fn gen_stream(min: i128, max: i128, toward_min: bool) -> ShrinkIter<i128> {
         ((mid, max), (min, mid))
     };
     let head = Shrinkable::with_shrinks(mid, move || gen_stream(child.0, child.1, toward_min));
-    Box::new(std::iter::once(head).chain(lazy(move || {
-        gen_stream(sibling.0, sibling.1, toward_min)
-    })))
+    Box::new(
+        std::iter::once(head).chain(lazy(move || gen_stream(sibling.0, sibling.1, toward_min))),
+    )
 }
 
 /// Shrinks `value` towards `target`: first `target` itself, then a binary
@@ -63,13 +63,15 @@ pub(crate) fn search_tree(value: i128, target: i128) -> Shrinkable<i128> {
         if value == target {
             empty()
         } else if value > target {
-            Box::new(std::iter::once(Shrinkable::new(target)).chain(lazy(move || {
-                gen_stream(target, value, true)
-            })))
+            Box::new(
+                std::iter::once(Shrinkable::new(target))
+                    .chain(lazy(move || gen_stream(target, value, true))),
+            )
         } else {
-            Box::new(std::iter::once(Shrinkable::new(target)).chain(lazy(move || {
-                gen_stream(value, target, false)
-            })))
+            Box::new(
+                std::iter::once(Shrinkable::new(target))
+                    .chain(lazy(move || gen_stream(value, target, false))),
+            )
         }
     })
 }

@@ -124,7 +124,10 @@ pub fn one_of<T: 'static>(gens: Vec<BoxGen<T>>) -> BoxGen<T> {
 
 /// Picks one of the values uniformly; shrinks towards earlier elements.
 pub fn element_of<T: Clone + 'static>(items: Vec<T>) -> BoxGen<T> {
-    assert!(!items.is_empty(), "element_of requires at least one element");
+    assert!(
+        !items.is_empty(),
+        "element_of requires at least one element"
+    );
     let items = Rc::new(items);
     BoxGen::from_fn(move |rng| {
         let i = rng.size(0, items.len());
@@ -139,8 +142,14 @@ pub fn element_of<T: Clone + 'static>(items: Vec<T>) -> BoxGen<T> {
 /// only which element is generated, not shrinking. Weights must be non-negative
 /// and not all zero.
 pub fn element_of_weighted<T: Clone + 'static>(items: Vec<(T, f64)>) -> BoxGen<T> {
-    assert!(!items.is_empty(), "element_of_weighted requires at least one element");
-    assert!(items.iter().all(|(_, w)| *w >= 0.0), "weights must be non-negative");
+    assert!(
+        !items.is_empty(),
+        "element_of_weighted requires at least one element"
+    );
+    assert!(
+        items.iter().all(|(_, w)| *w >= 0.0),
+        "weights must be non-negative"
+    );
     let total: f64 = items.iter().map(|(_, w)| *w).sum();
     assert!(total > 0.0, "element_of_weighted: all weights are zero");
     let values: Rc<Vec<T>> = Rc::new(items.iter().map(|(v, _)| v.clone()).collect());
@@ -228,7 +237,10 @@ pub fn recursive<T: Clone + 'static>(
         "recursive requires at least one base (non-recursive) case to terminate"
     );
     let base_total: u64 = base.iter().map(|(w, _)| *w).sum();
-    assert!(base_total > 0, "recursive requires a base case with non-zero weight");
+    assert!(
+        base_total > 0,
+        "recursive requires a base case with non-zero weight"
+    );
     BoxGen::from_fn(move |rng| {
         // Claim (or inherit) the top-level budget for this value.
         let top = RECURSION_BUDGET.with(|b| b.get().is_none());
@@ -241,7 +253,11 @@ pub fn recursive<T: Clone + 'static>(
         let allow_rec = !rec.is_empty() && budget > 0;
 
         // Weighted pick over base (always) + rec (while budget remains).
-        let rec_total: u64 = if allow_rec { rec.iter().map(|(w, _)| *w).sum() } else { 0 };
+        let rec_total: u64 = if allow_rec {
+            rec.iter().map(|(w, _)| *w).sum()
+        } else {
+            0
+        };
         let mut r = rng.size(0, (base_total + rec_total) as usize) as u64;
         for (w, g) in &base {
             if *w > 0 && r < *w {
@@ -296,7 +312,11 @@ pub(crate) fn zip_shrinkable<A: Clone + 'static, B: Clone + 'static>(
         });
         Box::new(first.chain(lazy_stream(move || {
             let a = a3.clone();
-            Box::new(b3.refresh().shrinks().map(move |sb| zip_shrinkable(&a, &sb)))
+            Box::new(
+                b3.refresh()
+                    .shrinks()
+                    .map(move |sb| zip_shrinkable(&a, &sb)),
+            )
         })))
     })
 }
@@ -374,7 +394,10 @@ pub fn tuple<T: TupleGen>(gens: T) -> BoxGen<T::Value> {
 /// A `(T, U)` shrinkable in which `U` depends on `T`. Shrinks `T` first
 /// (regenerating `U` for each smaller `T`), then `U` with `T` held fixed.
 /// Mirrors cppproptest's `derive`/`chain` two-axis shrinking.
-fn dependent<T, U>(t_shr: Shrinkable<T>, make_u: Rc<dyn Fn(&T) -> Shrinkable<U>>) -> Shrinkable<(T, U)>
+fn dependent<T, U>(
+    t_shr: Shrinkable<T>,
+    make_u: Rc<dyn Fn(&T) -> Shrinkable<U>>,
+) -> Shrinkable<(T, U)>
 where
     T: Clone + 'static,
     U: Clone + 'static,
@@ -396,7 +419,9 @@ where
     let value = (t_shr.value().clone(), u_shr.value().clone());
     Shrinkable::with_shrinks(value, move || {
         let make_u2 = make_u.clone();
-        let t_children = t_shr.shrinks().map(move |t2| dependent(t2, make_u2.clone()));
+        let t_children = t_shr
+            .shrinks()
+            .map(move |t2| dependent(t2, make_u2.clone()));
         let t_val = t_shr.value().clone();
         let u_children = u_axis(t_val, u_shr.clone());
         Box::new(t_children.chain(u_children))
@@ -429,7 +454,10 @@ where
 ///     v.len() == *n
 /// });
 /// ```
-pub fn chain<G1, G2>(gen1: G1, gen2gen: impl Fn(&G1::Value) -> G2 + 'static) -> BoxGen<(G1::Value, G2::Value)>
+pub fn chain<G1, G2>(
+    gen1: G1,
+    gen2gen: impl Fn(&G1::Value) -> G2 + 'static,
+) -> BoxGen<(G1::Value, G2::Value)>
 where
     G1: Gen + 'static,
     G1::Value: Clone,
@@ -529,17 +557,20 @@ where
     assert!(min_size <= max_size, "accumulate: min_size > max_size");
     let gen1 = gen1.boxed();
     let gen2gen = Rc::new(gen2gen);
-    derive(crate::generator::integral::int_range(min_size, max_size), move |&steps| {
-        let gen1 = gen1.clone();
-        let gen2gen = gen2gen.clone();
-        BoxGen::from_fn(move |rng| {
-            let mut shr = gen1.generate(rng);
-            for _ in 0..steps {
-                shr = gen2gen(shr.value()).generate(rng);
-            }
-            shr
-        })
-    })
+    derive(
+        crate::generator::integral::int_range(min_size, max_size),
+        move |&steps| {
+            let gen1 = gen1.clone();
+            let gen2gen = gen2gen.clone();
+            BoxGen::from_fn(move |rng| {
+                let mut shr = gen1.generate(rng);
+                for _ in 0..steps {
+                    shr = gen2gen(shr.value()).generate(rng);
+                }
+                shr
+            })
+        },
+    )
 }
 
 /// A generator with an optional selection weight, for [`one_of_weighted`].
@@ -570,9 +601,15 @@ pub fn rest<G: Gen + 'static>(gen: G) -> Weighted<G::Value> {
 /// evenly. If everything is explicit and sums to less than 1, the weights are
 /// normalised.
 pub fn one_of_weighted<T: 'static>(items: Vec<Weighted<T>>) -> BoxGen<T> {
-    assert!(!items.is_empty(), "one_of_weighted requires at least one generator");
+    assert!(
+        !items.is_empty(),
+        "one_of_weighted requires at least one generator"
+    );
     let assigned: f64 = items.iter().filter_map(|w| w.weight).sum();
-    assert!(assigned <= 1.0 + 1e-9, "sum of weights exceeds 1.0: {assigned}");
+    assert!(
+        assigned <= 1.0 + 1e-9,
+        "sum of weights exceeds 1.0: {assigned}"
+    );
     let unassigned = items.iter().filter(|w| w.weight.is_none()).count();
     let share = if unassigned > 0 {
         ((1.0 - assigned) / unassigned as f64).max(0.0)
@@ -629,14 +666,19 @@ mod tests {
                 saw_c_shrink = true;
             }
         }
-        assert!(counts[2] > counts[0] + counts[1], "'c' should dominate: {counts:?}");
+        assert!(
+            counts[2] > counts[0] + counts[1],
+            "'c' should dominate: {counts:?}"
+        );
         assert!(saw_c_shrink, "should have generated 'c' at least once");
     }
 
     #[test]
     fn lazy_defers_but_is_otherwise_transparent() {
         let eager = *int_range(0i32, 10).generate(&mut Random::new(42)).value();
-        let deferred = *lazy(|| int_range(0i32, 10)).generate(&mut Random::new(42)).value();
+        let deferred = *lazy(|| int_range(0i32, 10))
+            .generate(&mut Random::new(42))
+            .value();
         assert_eq!(eager, deferred);
     }
 
@@ -656,7 +698,10 @@ mod tests {
         for _ in 0..500 {
             max_depth = max_depth.max(*depth_gen().generate(&mut rng).value());
         }
-        assert!(max_depth >= 1, "the recursive branch should sometimes be taken");
+        assert!(
+            max_depth >= 1,
+            "the recursive branch should sometimes be taken"
+        );
     }
 
     #[test]
@@ -741,7 +786,10 @@ mod tests {
             let v = g.generate(&mut rng).value().clone();
             assert!(!v.is_empty() && v.len() <= 15);
             assert_eq!(v[0], 0);
-            assert!(v.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 1), "{v:?}");
+            assert!(
+                v.windows(2).all(|w| w[1] == w[0] || w[1] == w[0] + 1),
+                "{v:?}"
+            );
         }
     }
 
@@ -751,7 +799,10 @@ mod tests {
         // prefix is a valid chain, so the minimum is [0,1,2] (the 0 and 1 cannot
         // be dropped from the middle).
         let g = aggregate(just(0i32), |&p| just(p + 1), 0, 30);
-        let failure = Property::new().seed(5).check(g, |v| v.iter().all(|&x| x < 2)).unwrap_err();
+        let failure = Property::new()
+            .seed(5)
+            .check(g, |v| v.iter().all(|&x| x < 2))
+            .unwrap_err();
         assert_eq!(*failure.shrunk, vec![0, 1, 2]);
     }
 
@@ -770,7 +821,10 @@ mod tests {
         // final value == step count; property fails at >= 3, so the fewest steps
         // that still fail is 3.
         let g = accumulate(just(0i32), |&p| just(p + 1), 0, 20);
-        let failure = Property::new().seed(9).check(g, |last| *last < 3).unwrap_err();
+        let failure = Property::new()
+            .seed(9)
+            .check(g, |last| *last < 3)
+            .unwrap_err();
         assert_eq!(*failure.shrunk, 3);
     }
 
@@ -779,7 +833,10 @@ mod tests {
         let run = || {
             Property::new()
                 .seed(73)
-                .check(chain(int_range(1i32, 40), |n| int_range(0i32, *n)), |(t, u)| t + u < 30)
+                .check(
+                    chain(int_range(1i32, 40), |n| int_range(0i32, *n)),
+                    |(t, u)| t + u < 30,
+                )
                 .unwrap_err()
         };
         assert_eq!(run().shrunk, run().shrunk);
@@ -788,7 +845,11 @@ mod tests {
     #[test]
     fn weighted_selection_follows_weights() {
         let mut rng = Random::new(21);
-        let g = one_of_weighted(vec![weighted(just(1), 0.7), weighted(just(2), 0.1), rest(just(3))]);
+        let g = one_of_weighted(vec![
+            weighted(just(1), 0.7),
+            weighted(just(2), 0.1),
+            rest(just(3)),
+        ]);
         let mut counts = [0u32; 3];
         for _ in 0..20_000 {
             counts[*g.generate(&mut rng).value() as usize - 1] += 1;
@@ -802,7 +863,11 @@ mod tests {
     #[test]
     fn explicit_weights_are_normalised_and_zero_never_chosen() {
         let mut rng = Random::new(22);
-        let g = one_of_weighted(vec![weighted(just('a'), 0.2), weighted(just('b'), 0.2), weighted(just('z'), 0.0)]);
+        let g = one_of_weighted(vec![
+            weighted(just('a'), 0.2),
+            weighted(just('b'), 0.2),
+            weighted(just('z'), 0.0),
+        ]);
         let mut a = 0;
         for _ in 0..10_000 {
             let c = *g.generate(&mut rng).value();
@@ -821,7 +886,11 @@ mod tests {
     #[test]
     fn tuples_generate_and_shrink_left_to_right() {
         let mut rng = Random::new(23);
-        let g = tuple((int_range(5i32, 50), int_range(5i32, 50), int_range(5i32, 50)));
+        let g = tuple((
+            int_range(5i32, 50),
+            int_range(5i32, 50),
+            int_range(5i32, 50),
+        ));
         let shr = g.generate(&mut rng);
         let first_child = shr.shrinks().next().unwrap();
         let (a, b, c) = *shr.value();

@@ -49,7 +49,10 @@ fn named_struct_fields_are_generated_independently() {
     const SIGN_COMBINATIONS: usize = 4; // (±x, ±y)
     let mut rng = Random::new(1);
     let g = Point::arbitrary();
-    let (mut xs, mut ys) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+    let (mut xs, mut ys) = (
+        std::collections::HashSet::new(),
+        std::collections::HashSet::new(),
+    );
     let mut signs = std::collections::HashSet::new();
     for _ in 0..REACH_DRAWS {
         let p = g.generate(&mut rng).value().clone();
@@ -63,7 +66,11 @@ fn named_struct_fields_are_generated_independently() {
         xs.len(),
         ys.len()
     );
-    assert_eq!(signs.len(), SIGN_COMBINATIONS, "not all sign combinations appeared: {signs:?}");
+    assert_eq!(
+        signs.len(),
+        SIGN_COMBINATIONS,
+        "not all sign combinations appeared: {signs:?}"
+    );
 }
 
 #[test]
@@ -117,8 +124,15 @@ fn single_field_struct_covers_its_range() {
         seen.insert(v);
         saw_large |= v > u64::MAX / 2;
     }
-    assert!(seen.len() > MANY_DISTINCT, "single field barely varies: {}", seen.len());
-    assert!(saw_large, "single u64 field never reached the upper half of its range");
+    assert!(
+        seen.len() > MANY_DISTINCT,
+        "single field barely varies: {}",
+        seen.len()
+    );
+    assert!(
+        saw_large,
+        "single u64 field never reached the upper half of its range"
+    );
 }
 
 #[test]
@@ -131,14 +145,21 @@ fn generic_struct_composes_and_inner_value_varies() {
     for _ in 0..REACH_DRAWS {
         seen.insert(g.generate(&mut rng).value().0);
     }
-    assert!(seen.len() > U8_SPREAD, "generic inner value barely varies: {}", seen.len());
+    assert!(
+        seen.len() > U8_SPREAD,
+        "generic inner value barely varies: {}",
+        seen.len()
+    );
     // and composes through another Arbitrary container
     let mut saw_nonempty = false;
     let gg = <Wrap<Vec<bool>>>::arbitrary();
     for _ in 0..REACH_DRAWS {
         saw_nonempty |= !gg.generate(&mut rng).value().0.is_empty();
     }
-    assert!(saw_nonempty, "Wrap<Vec<bool>> never produced a non-empty inner vec");
+    assert!(
+        saw_nonempty,
+        "Wrap<Vec<bool>> never produced a non-empty inner vec"
+    );
 }
 
 #[test]
@@ -204,7 +225,10 @@ fn field_gen_override_constrains_generation() {
     let mut saw_wide_b = false;
     for _ in 0..REACH_DRAWS {
         let r = g.generate(&mut rng).value().clone();
-        assert!((RANGED_LO..=RANGED_HI).contains(&r.a), "override domain violated: {r:?}");
+        assert!(
+            (RANGED_LO..=RANGED_HI).contains(&r.a),
+            "override domain violated: {r:?}"
+        );
         saw_wide_b |= !(RANGED_LO..=RANGED_HI).contains(&r.b);
     }
     assert!(saw_wide_b, "sibling field should use the full i32 range");
@@ -218,8 +242,14 @@ fn field_gen_override_shrinks_within_its_domain() {
         .seed(2)
         .check(Ranged::arbitrary(), |r| r.a < 5)
         .unwrap_err();
-    assert_eq!(failure.shrunk.a, 5, "did not minimise within the override domain");
-    assert_eq!(failure.shrunk.b, 0, "sibling field should still minimise to 0");
+    assert_eq!(
+        failure.shrunk.a, 5,
+        "did not minimise within the override domain"
+    );
+    assert_eq!(
+        failure.shrunk.b, 0,
+        "sibling field should still minimise to 0"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -271,7 +301,10 @@ fn pinned_fields_do_not_shrink() {
         .unwrap_err();
     assert_eq!(failure.shrunk.tested, 0, "generated field should minimise");
     assert!(failure.shrunk.tags.is_empty());
-    assert_eq!(failure.shrunk.pinned, PINNED_VALUE, "pinned field must not shrink toward 0");
+    assert_eq!(
+        failure.shrunk.pinned, PINNED_VALUE,
+        "pinned field must not shrink toward 0"
+    );
     assert_eq!(failure.shrunk.handle, Handle(0));
 }
 
@@ -289,7 +322,13 @@ struct AllPinned {
 fn all_fields_pinned_is_a_constant_generator() {
     let mut rng = Random::new(3);
     let v = AllPinned::arbitrary().generate(&mut rng).value().clone();
-    assert_eq!(v, AllPinned { a: ALL_PINNED_A, b: String::new() });
+    assert_eq!(
+        v,
+        AllPinned {
+            a: ALL_PINNED_A,
+            b: String::new()
+        }
+    );
 }
 
 // A marker type that is deliberately NOT Arbitrary.
@@ -308,7 +347,10 @@ fn generic_param_used_only_in_a_pinned_field_needs_no_arbitrary() {
     // Compiles only because the derive does not bound `T: Arbitrary` when `T`
     // appears solely in a pinned field — `NotArb` has no Arbitrary impl.
     let mut rng = Random::new(4);
-    let p = <Phantom<NotArb>>::arbitrary().generate(&mut rng).value().clone();
+    let p = <Phantom<NotArb>>::arbitrary()
+        .generate(&mut rng)
+        .value()
+        .clone();
     let _ = p.value;
 }
 
@@ -347,7 +389,10 @@ fn variant_weights_bias_selection() {
         }
     }
     let frac = common as f64 / FREQ_DRAWS as f64;
-    assert!((frac - EXPECTED_COMMON).abs() < TOLERANCE, "expected ~0.9 Common, got {frac}");
+    assert!(
+        (frac - EXPECTED_COMMON).abs() < TOLERANCE,
+        "expected ~0.9 Common, got {frac}"
+    );
 }
 
 #[derive(Debug, Clone, Arbitrary)]
@@ -376,11 +421,17 @@ fn variant_weights_apply_to_recursive_enums() {
     for seed in 0..FREQ_DRAWS as u64 {
         let mut rng = Random::new(seed);
         let d = depth(g.generate(&mut rng).value());
-        assert!(d <= RECURSION_SIZE_BUDGET, "recursive value exceeded budget: {d}");
+        assert!(
+            d <= RECURSION_SIZE_BUDGET,
+            "recursive value exceeded budget: {d}"
+        );
         total += d;
     }
     let mean = total as f64 / FREQ_DRAWS as f64;
-    assert!(mean > MIN_MEAN_DEPTH, "4:1 recursive weight should give a mean depth > 2, got {mean}");
+    assert!(
+        mean > MIN_MEAN_DEPTH,
+        "4:1 recursive weight should give a mean depth > 2, got {mean}"
+    );
 }
 
 #[test]
@@ -388,7 +439,11 @@ fn zero_weight_variant_is_never_generated() {
     let mut rng = Random::new(2);
     let g = Gated::arbitrary();
     for _ in 0..FREQ_DRAWS {
-        assert_ne!(*g.generate(&mut rng).value(), Gated::Off, "zero-weight variant was generated");
+        assert_ne!(
+            *g.generate(&mut rng).value(),
+            Gated::Off,
+            "zero-weight variant was generated"
+        );
     }
 }
 
@@ -399,7 +454,10 @@ fn field_gen_override_on_enum_variant() {
     let mut saw_bounded = false;
     for _ in 0..REACH_DRAWS {
         if let Tagged::Bounded(x) = g.generate(&mut rng).value() {
-            assert!((BOUNDED_LO..=BOUNDED_HI).contains(x), "variant override domain violated: {x}");
+            assert!(
+                (BOUNDED_LO..=BOUNDED_HI).contains(x),
+                "variant override domain violated: {x}"
+            );
             saw_bounded = true;
         }
     }
@@ -441,7 +499,11 @@ fn fieldless_enum_covers_all_variants() {
     for _ in 0..REACH_DRAWS {
         seen.insert(g.generate(&mut rng).value().clone());
     }
-    assert_eq!(seen.len(), COLOR_VARIANTS, "all three variants should appear: {seen:?}");
+    assert_eq!(
+        seen.len(),
+        COLOR_VARIANTS,
+        "all three variants should appear: {seen:?}"
+    );
 }
 
 #[test]
@@ -457,7 +519,10 @@ fn data_enum_generates_every_variant_shape() {
             Shape::Line(..) => line = true,
         }
     }
-    assert!(dot && circle && rect && line, "every variant should be produced");
+    assert!(
+        dot && circle && rect && line,
+        "every variant should be produced"
+    );
 }
 
 #[test]
@@ -589,7 +654,11 @@ fn always_failing_minimises_to_each_variant_zero() {
             .unwrap_or_else(|| panic!("shrunk to a non-minimal value: {:?}", failure.shrunk));
         seen.insert(idx);
     }
-    assert_eq!(seen.len(), minima.len(), "not every variant minimum was reached: {seen:?}");
+    assert_eq!(
+        seen.len(),
+        minima.len(),
+        "not every variant minimum was reached: {seen:?}"
+    );
 }
 
 // --- Composition: an enum nested in a struct still obeys the contract --------
@@ -618,7 +687,11 @@ fn enum_minimises_when_nested_in_a_struct() {
             .seed(seed)
             .check(HasShape::arbitrary(), |_s| false)
             .unwrap_err();
-        assert_eq!(failure.shrunk.tag, 0, "sibling field did not minimise: {:?}", failure.shrunk);
+        assert_eq!(
+            failure.shrunk.tag, 0,
+            "sibling field did not minimise: {:?}",
+            failure.shrunk
+        );
         assert!(
             zero_forms.contains(&failure.shrunk.shape),
             "nested enum did not minimise: {:?}",
@@ -641,7 +714,10 @@ fn generic_enum_reaches_every_variant_and_composes() {
             Holder::Two(_, _) => two = true,
         }
     }
-    assert!(empty && one && two, "a variant was never generated: {empty}/{one}/{two}");
+    assert!(
+        empty && one && two,
+        "a variant was never generated: {empty}/{one}/{two}"
+    );
     // nests through other Arbitrary containers
     let _ = <Holder<Vec<bool>>>::arbitrary().generate(&mut rng);
 }
@@ -724,7 +800,10 @@ fn recursive_generation_is_size_bounded() {
     for seed in 0..WIDE_SWEEP_SEEDS {
         let mut rng = Random::new(seed);
         let len = chain_len(g.generate(&mut rng).value());
-        assert!(len <= RECURSION_SIZE_BUDGET, "generated chain too long: {len}");
+        assert!(
+            len <= RECURSION_SIZE_BUDGET,
+            "generated chain too long: {len}"
+        );
         saw_recursion |= len > 0;
     }
     assert!(saw_recursion, "recursive variant was never generated");
@@ -757,7 +836,16 @@ fn recursive_enum_minimises_length_and_values() {
             .seed(seed)
             .check(Chain::arbitrary(), |c| chain_len(c) < 2)
             .unwrap_err();
-        assert_eq!(chain_len(&failure.shrunk), 2, "length not minimal (seed {seed}): {:?}", failure.shrunk);
-        assert!(chain_all_zero(&failure.shrunk), "fields not minimal (seed {seed}): {:?}", failure.shrunk);
+        assert_eq!(
+            chain_len(&failure.shrunk),
+            2,
+            "length not minimal (seed {seed}): {:?}",
+            failure.shrunk
+        );
+        assert!(
+            chain_all_zero(&failure.shrunk),
+            "fields not minimal (seed {seed}): {:?}",
+            failure.shrunk
+        );
     }
 }
