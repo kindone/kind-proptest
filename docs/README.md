@@ -157,5 +157,5 @@ of the domain. See [example-based runners](PropertyAPI.md#example-based-runners)
 * [kind-proptest vs. proptest](VsProptest.md) — affordance and philosophy
 
 Where (and why) behaviour diverges from cppproptest is documented in
-`DIFFERENCES.md` in the overarching property-based-testing workspace, alongside
+`kind-proptest-differences.md` in the overarching property-based-testing workspace, alongside
 the other ports.

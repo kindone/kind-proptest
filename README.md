@@ -12,7 +12,7 @@ Documentation lives in [`docs/`](docs/README.md): start with
 [Property API Reference](docs/PropertyAPI.md) for the full runner API.
 
 Status: early. See `TODO.md` for the roadmap. Where (and why) behaviour diverges
-from cppproptest is documented in `DIFFERENCES.md` in the overarching
+from cppproptest is documented in `kind-proptest-differences.md` in the overarching
 property-based-testing workspace, alongside the other ports.
 
 Generators live in the `gen` namespace; the runner and the `Arbitrary` derive are
