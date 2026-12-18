@@ -28,8 +28,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --workspace --all-targets --verbose
-      - name: Test
+      - name: Test (default features)
         run: cargo test --workspace --verbose
+      - name: Test (all features)
+        run: cargo test --workspace --all-features --verbose
 
   lint:
     name: Format & clippy
@@ -44,4 +46,4 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all --check
       - name: clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings

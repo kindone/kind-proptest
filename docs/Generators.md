@@ -28,6 +28,7 @@ re-exports every `gen::` name unqualified if you prefer the flat style.
 | `gen::char_range(min, max)` | a `char` in `[min, max]` (skips the surrogate gap) |
 | `gen::ascii_string(min, max)` / `gen::unicode_string(min, max)` | a `String` with length in `[min, max]` |
 | `gen::string_of(char_gen, min, max)` | a `String` of chars from `char_gen` |
+| `gen::string_regex(pattern)` *(feature `regex`)* | a `String` matching a regular expression |
 | `gen::vec_of(elem, min, max)` | `Vec<T>` |
 | `gen::btree_set_of` / `gen::hash_set_of` `(elem, min, max)` | a set |
 | `gen::btree_map_of` / `gen::hash_map_of` `(key, val, min, max)` | a map |
@@ -93,6 +94,27 @@ remain.
 for_all(gen::ascii_string(0, 32), |s| s.len() <= 32);
 let vowels = gen::string_of(gen::element_of(vec!['a', 'e', 'i', 'o', 'u']), 1, 8);
 ```
+
+#### Regex strings (`regex` feature)
+
+With the optional `regex` feature enabled, `gen::string_regex(pattern)` builds a
+`String` generator for every string matching a regular expression:
+
+```rust
+// Cargo.toml: kind-proptest = { version = "…", features = ["regex"] }
+for_all(gen::string_regex(r"[a-z]{1,8}@example\.(com|org)"), |addr| {
+    parse_email(addr).is_ok()
+});
+```
+
+The pattern is parsed and compiled into a generator built from the ordinary
+combinators (`one_of`, `char_range`, `vec_of`, …), so **shrinking is integrated
+for free** — a counterexample minimizes toward fewer repetitions, earlier
+alternation branches, and lower code points. An unbounded quantifier (`*`, `+`,
+`{n,}`) is capped at `n + gen::REGEX_UNBOUNDED_REPEAT_MAX` repetitions so
+generation terminates; anchors and look-around (`^`, `$`, `\b`) are treated as
+empty. An invalid pattern panics at construction (it is almost always a
+literal). The feature is off by default to keep the core dependency-free.
 
 &nbsp;
 
