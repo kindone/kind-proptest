@@ -105,6 +105,7 @@ Full docs live in [`docs/`](docs/README.md):
 * [Getting Started](docs/GettingStarted.md) · [Walkthrough](docs/Walkthrough.md)
 * [Property API Reference](docs/PropertyAPI.md)
 * [Generators](docs/Generators.md) · [`Arbitrary`](docs/Arbitrary.md) · [Combinators](docs/Combinators.md)
+* [Generating real-world inputs](docs/RealWorldInputs.md) — dates, decimals, stateful sequences
 * [Generating syntactically-valid inputs](docs/SyntaxGeneration.md) — expressions, SQL, nested syntax
 * [Shrinking](docs/Shrinking.md) · [Printing](docs/Printing.md)
 * [Stateful testing](docs/StatefulTesting.md) · [Concurrency testing](docs/ConcurrencyTesting.md)

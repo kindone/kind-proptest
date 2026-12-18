@@ -146,6 +146,10 @@ let walk = gen::aggregate(gen::just(0i32), |&p| gen::int_range(p - 2, p + 2), 1,
 let endpoint = gen::accumulate(gen::just(0i32), |&p| gen::int_range(p - 2, p + 2), 1, 12);
 ```
 
+For worked examples using these to build constrained values — valid dates,
+fixed-point decimals, stateful sequences — see
+[Generating real-world inputs](RealWorldInputs.md).
+
 ### `gen::lazy` and `gen::recursive`
 
 `gen::lazy(|| gen)` defers building a generator until it is needed, which is what

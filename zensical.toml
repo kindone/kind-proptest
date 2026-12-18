@@ -20,7 +20,7 @@ nav = [
   { "Home" = "README.md" },
   { "Introduction" = [ { "Getting Started" = "GettingStarted.md" }, { "Walkthrough" = "Walkthrough.md" } ] },
   { "Writing Properties" = [ { "Property API" = "PropertyAPI.md" }, { "Stateful Testing" = "StatefulTesting.md" }, { "Concurrency Testing" = "ConcurrencyTesting.md" } ] },
-  { "Generators" = [ { "Generators" = "Generators.md" }, { "Arbitrary" = "Arbitrary.md" }, { "Combinators" = "Combinators.md" }, { "Syntax Generation" = "SyntaxGeneration.md" } ] },
+  { "Generators" = [ { "Generators" = "Generators.md" }, { "Arbitrary" = "Arbitrary.md" }, { "Combinators" = "Combinators.md" }, { "Real-World Inputs" = "RealWorldInputs.md" }, { "Syntax Generation" = "SyntaxGeneration.md" } ] },
   { "Counterexamples" = [ { "Shrinking" = "Shrinking.md" }, { "Printing" = "Printing.md" } ] },
   { "vs. proptest" = "VsProptest.md" },
 ]

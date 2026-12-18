@@ -101,13 +101,13 @@ weighted recursive ones that refer back through `gen::lazy`:
 use kind_proptest::prelude::*;
 
 fn expr() -> BoxGen<String> {
-    gen::recursive(
+    recursive(
         // base cases
-        vec![(1, gen::int_range(0u8, 99).map(|n| n.to_string()))],
-        // recursive cases — the self-reference must go through gen::lazy
+        vec![(1, int_range(0u8, 99).map(|n| n.to_string()))],
+        // recursive cases — the self-reference must go through lazy
         vec![
-            (1, gen::zip(gen::lazy(expr), gen::lazy(expr)).map(|(a, b)| format!("({a} + {b})"))),
-            (1, gen::zip(gen::lazy(expr), gen::lazy(expr)).map(|(a, b)| format!("({a} * {b})"))),
+            (1, zip(lazy(expr), lazy(expr)).map(|(a, b)| format!("({a} + {b})"))),
+            (1, zip(lazy(expr), lazy(expr)).map(|(a, b)| format!("({a} * {b})"))),
         ],
     )
 }
@@ -126,8 +126,8 @@ and the [`regex` feature](Generators.md#regex-strings-regex-feature) is the
 natural fit:
 
 ```rust
-let ident  = gen::string_regex(r"[a-z][a-z0-9_]{0,7}");
-let number = gen::string_regex(r"[1-9][0-9]{0,3}");
+let ident  = string_regex(r"[a-z][a-z0-9_]{0,7}");
+let number = string_regex(r"[1-9][0-9]{0,3}");
 ```
 
 This gives you two-tier generation: `string_regex` at the lexical level, your
@@ -145,11 +145,11 @@ supply them:
 ```rust
 use kind_proptest::prelude::*;
 
-fn name() -> BoxGen<String> { gen::string_regex(r"[a-z][a-z0-9_]{0,7}") }
+fn name() -> BoxGen<String> { string_regex(r"[a-z][a-z0-9_]{0,7}") }
 
 #[derive(Debug, Clone, Arbitrary)]
 struct Select {
-    #[proptest(gen = gen::vec_of(name(), 1, 4))]
+    #[proptest(gen = vec_of(name(), 1, 4))]
     columns: Vec<String>,
     #[proptest(gen = name())]
     table: String,
