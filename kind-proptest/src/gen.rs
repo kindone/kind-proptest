@@ -17,6 +17,8 @@ pub use crate::generator::collection::{btree_map_of, btree_set_of, hash_map_of, 
 pub use crate::generator::floating::{floating, floating_with};
 pub use crate::generator::integral::{int_range, integral};
 pub use crate::generator::option::{option_of, option_of_with};
+#[cfg(feature = "regex")]
+pub use crate::generator::regex::{string_regex, REGEX_UNBOUNDED_REPEAT_MAX};
 pub use crate::generator::string::{
     ascii_char, ascii_string, char_range, string_of, unicode_char, unicode_string,
 };

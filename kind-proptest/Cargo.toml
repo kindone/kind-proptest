@@ -9,8 +9,19 @@ authors.workspace = true
 keywords = ["testing", "property-based-testing", "quickcheck", "shrinking"]
 categories = ["development-tools::testing"]
 
+[features]
+# Off by default to keep the core dependency-free. Enables `gen::string_regex`.
+regex = ["dep:regex-syntax"]
+
 [dependencies]
 kind-proptest-macros = { path = "../kind-proptest-macros", version = "0.1.0" }
+regex-syntax = { version = "0.8", optional = true }
+
+[dev-dependencies]
+# Authoritative matcher for verifying generated strings, and proptest as an
+# independent oracle generator for the regex differential tests.
+regex = "1"
+proptest = "1"
 
 [lints]
 workspace = true
