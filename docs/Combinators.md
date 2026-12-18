@@ -168,7 +168,9 @@ fn nat() -> gen::BoxGen<u32> {
 
 Most of the time you get recursion for free through
 [`#[derive(Arbitrary)]`](Arbitrary.md#recursive-enums) on a recursive enum,
-which uses `gen::recursive` under the hood.
+which uses `gen::recursive` under the hood. For using these to generate
+expressions, SQL, and other nested syntax, see
+[Generating syntactically-valid inputs](SyntaxGeneration.md).
 
 &nbsp;
 

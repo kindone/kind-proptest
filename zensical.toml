@@ -18,16 +18,10 @@ repo_name = "kindone/kind-proptest"
 # README.md serves as the home page (index).
 nav = [
   { "Home" = "README.md" },
-  { "Getting Started" = "GettingStarted.md" },
-  { "Walkthrough" = "Walkthrough.md" },
-  { "Property API" = "PropertyAPI.md" },
-  { "Generators" = "Generators.md" },
-  { "Arbitrary" = "Arbitrary.md" },
-  { "Combinators" = "Combinators.md" },
-  { "Shrinking" = "Shrinking.md" },
-  { "Printing" = "Printing.md" },
-  { "Stateful Testing" = "StatefulTesting.md" },
-  { "Concurrency Testing" = "ConcurrencyTesting.md" },
+  { "Introduction" = [ { "Getting Started" = "GettingStarted.md" }, { "Walkthrough" = "Walkthrough.md" } ] },
+  { "Writing Properties" = [ { "Property API" = "PropertyAPI.md" }, { "Stateful Testing" = "StatefulTesting.md" }, { "Concurrency Testing" = "ConcurrencyTesting.md" } ] },
+  { "Generators" = [ { "Generators" = "Generators.md" }, { "Arbitrary" = "Arbitrary.md" }, { "Combinators" = "Combinators.md" }, { "Syntax Generation" = "SyntaxGeneration.md" } ] },
+  { "Counterexamples" = [ { "Shrinking" = "Shrinking.md" }, { "Printing" = "Printing.md" } ] },
   { "vs. proptest" = "VsProptest.md" },
 ]
 

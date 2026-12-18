@@ -150,6 +150,7 @@ of the domain. See [example-based runners](PropertyAPI.md#example-based-runners)
 * [Generators](Generators.md)
     * [`Arbitrary` and `#[derive(Arbitrary)]`](Arbitrary.md)
 * [Generator combinators](Combinators.md)
+* [Generating syntactically-valid inputs](SyntaxGeneration.md) — expressions, SQL, and other nested syntax
 * [Counterexamples and shrinking](Shrinking.md)
 * [Printing — the `Debug` requirement](Printing.md)
 * [Stateful testing](StatefulTesting.md)
