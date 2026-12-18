@@ -11,9 +11,9 @@ Documentation lives in [`docs/`](docs/README.md): start with
 [Walkthrough](docs/Walkthrough.md), and see the
 [Property API Reference](docs/PropertyAPI.md) for the full runner API.
 
-Status: early. See `TODO.md` for the roadmap and
-[`DIFFERENCES.md`](DIFFERENCES.md) for where (and why) behaviour diverges from
-cppproptest.
+Status: early. See `TODO.md` for the roadmap. Where (and why) behaviour diverges
+from cppproptest is documented in `DIFFERENCES.md` in the overarching
+property-based-testing workspace, alongside the other ports.
 
 Generators live in the `gen` namespace; the runner and the `Arbitrary` derive are
 at the crate root. (A flat `use kind_proptest::prelude::*;` is also available —

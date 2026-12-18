@@ -1,16 +1,14 @@
 # kind-proptest
 
-```text
-  example-based test                 property-based test
-  ------------------                 -------------------
-  let enc = Encoder::new();          for_all(gen::ascii_string(0, 64), |orig| {
-  let dec = Decoder::new();              let enc = Encoder::new();
-  let e = enc.encode("dummy");           let dec = Decoder::new();
-  let d = dec.decode(&e);                let e = enc.encode(orig);
-  assert_eq!(d, "dummy");                let d = dec.decode(&e);
-                                         assert_eq!(&d, orig);
-  one hand-picked input              });
-                                     hundreds of generated inputs, auto-shrunk
+```rust
+// a property-based test: hundreds of generated inputs, each auto-shrunk on failure
+for_all(gen::ascii_string(0, 64), |orig| {
+    let enc = Encoder::new();
+    let dec = Decoder::new();
+    let e = enc.encode(orig);
+    let d = dec.decode(&e);
+    assert_eq!(&d, orig);
+});
 ```
 
 `kind-proptest` is a property-based testing library for Rust, ported from
@@ -32,55 +30,71 @@ It focuses on usability, with a small, composable surface:
 * Explicit, deterministic [`example` / `matrix!`](PropertyAPI.md#example-based-runners)
   runners that pin spec cases, boundaries, and past regressions alongside random
   exploration.
+* One-line [`#[for_all]` / `#[matrix_of]`](PropertyAPI.md#attribute-macros-1)
+  attribute macros that turn a plain function into a property test.
 * [Stateful testing](StatefulTesting.md) and [concurrency testing](ConcurrencyTesting.md)
   for state machines and shared, synchronized structures.
 
 Get started on the [Getting Started](GettingStarted.md) page, or follow the
 [Walkthrough](Walkthrough.md) to build your first test step by step.
 
-## Two import styles
+## The shortest path: attribute macros
 
-Generators live in the `gen` namespace; the runner, derive, and the
-stateful/concurrent drivers are at the crate root. Throughout these docs we use
-the **namespaced** style, which keeps a generator's provenance explicit and
-avoids name collisions with your own code:
-
-```rust
-use kind_proptest::{gen, gen::Gen, for_all, matrix, Property};
-
-for_all(gen::int_range(0u8, 100), |n| *n <= 100);
-```
-
-(`gen::Gen` brings the generator trait into scope so the `.map`/`.filter`/
-`.flat_map` methods are callable.) If you prefer the flat style, a single glob
-import brings every name in unqualified — handy for a crate's own test module:
+If you just want a property test with the least ceremony, annotate a plain
+function. List the inputs as `name in <generator>` and use the names directly in
+the body — the macro rewrites it into a `#[test]`, runs it (200 cases by
+default), and shrinks any failure:
 
 ```rust
 use kind_proptest::prelude::*;
 
-for_all(int_range(0u8, 100), |n| *n <= 100);
+#[for_all(x in int_range(0i64, 1000), y in integral::<i64>())]
+fn add_commutes() {
+    assert_eq!(x.wrapping_add(y), y.wrapping_add(x));
+}
 ```
+
+Swap `#[for_all]` for `#[matrix_of]` to run every combination of fixed lists
+instead of random cases — handy for spec corners and boundaries:
+
+```rust
+#[matrix_of(a in [0i64, i64::MIN, i64::MAX], b in [0i64, 1, -1])]
+fn add_commutes_on_corners() {
+    assert_eq!(a.wrapping_add(b), b.wrapping_add(a));
+}
+```
+
+Both are thin sugar over the functional `for_all` / `matrix!` runners below, so
+you can drop down to those whenever you need more control. See
+[Attribute macros](PropertyAPI.md#attribute-macros-1) for the full rules.
 
 &nbsp;
 
-# Why Property-Based Testing?
+## Why Property-Based Testing?
 
-## Clear separation of variants and invariants
+### Clear separation of variants and invariants
 
-A traditional example-based test mixes the thing under test (the invariant)
-with one arbitrary input (the variant):
+A traditional example-based test leans on one hand-picked input, and often
+checks it by reaching into whatever internal structure happens to be handy:
 
 ```rust
-// a text encoded and then decoded must equal the original
 let encoder = MyEncoder::new();
 let decoder = MyDecoder::new();
-let encoded = encoder.encode("Some dummy content that hopefully proves this works");
-let decoded = decoder.decode(&encoded);
-assert_eq!(decoded, "Some dummy content that hopefully proves this works");
+
+// assert the encoded form against a hand-computed internal layout
+let encoded = encoder.encode("hi");
+assert_eq!(encoded.tag, Tag::Text);
+assert_eq!(encoded.bytes, vec![0x02, b'h', b'i']);
+
+// and pin one decode to a specific literal
+assert_eq!(decoder.decode(&encoded), "hi");
 ```
 
-The dummy string looks meaningful but carries none. Turn it into a free
-variable and the test generalizes:
+Both the input (`"hi"`) and the expected internals are hand-picked, so the test
+is welded to today's encoding and says little about the general contract. The
+property actually worth testing is simpler and input-independent: *anything
+encoded and then decoded comes back unchanged.* State that once and let the
+framework supply the inputs:
 
 ```rust
 use kind_proptest::{gen, for_all};
@@ -96,9 +110,10 @@ for_all(gen::ascii_string(0, 64), |original| {
 
 `for_all` now calls the property many times (200 by default) with generated
 strings, instead of one hand-picked value. The free variable `original` is the
-**input domain** (the variant); everything else is the invariant.
+**input domain** (the variant); the round-trip equality is the invariant — no
+internal layout in sight.
 
-## Convenience and versatility
+### Convenience and versatility
 
 Built-in generators and combinators let you describe an input domain by range,
 constraint, union, transformation, composition, or dependency with little
@@ -118,7 +133,7 @@ for_all(tagged, |s| s.starts_with('<') && s.ends_with('>'));
 You describe *what* to test; the framework handles *how* — generation,
 iteration, and shrinking.
 
-## Fixed guarantees *and* exploration
+### Fixed guarantees *and* exploration
 
 Random exploration and hand-picked cases are not either/or. Write the property
 once and drive it both ways: `matrix!`/`example` pins the cases that must always
@@ -127,7 +142,7 @@ of the domain. See [example-based runners](PropertyAPI.md#example-based-runners)
 
 &nbsp;
 
-# Further Topics and Details
+## Further Topics and Details
 
 * [Getting Started](GettingStarted.md)
     * [Step-by-Step Walkthrough](Walkthrough.md)
@@ -141,5 +156,6 @@ of the domain. See [example-based runners](PropertyAPI.md#example-based-runners)
 * [Concurrency testing](ConcurrencyTesting.md)
 * [kind-proptest vs. proptest](VsProptest.md) — affordance and philosophy
 
-For where (and why) behaviour diverges from cppproptest, see
-[`../DIFFERENCES.md`](../DIFFERENCES.md).
+Where (and why) behaviour diverges from cppproptest is documented in
+`DIFFERENCES.md` in the overarching property-based-testing workspace, alongside
+the other ports.

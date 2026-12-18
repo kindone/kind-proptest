@@ -67,6 +67,27 @@ fn addition_is_commutative_with_assertions() {
 }
 ```
 
+## The one-attribute shortcut
+
+For the least ceremony, skip the explicit `#[test]` + `for_all` and annotate a
+plain function with `#[for_all]`. List the inputs as `name in <generator>`
+bindings, leave the parameter list empty, and use the names directly in the
+body. The macro rewrites the function into a `#[test]` that runs the property
+and shrinks any failure:
+
+```rust
+use kind_proptest::prelude::*;
+
+#[for_all(a in integral::<i32>(), b in integral::<i32>())]
+fn addition_is_commutative() {
+    assert_eq!(a.wrapping_add(b), b.wrapping_add(a));
+}
+```
+
+This is exactly the test above with the wiring hidden. See
+[Attribute macros](PropertyAPI.md#attribute-macros-1) for the full rules (return
+types, `#[should_panic]`, single-binding forms).
+
 ## Pinning specific cases
 
 When specific values matter — a spec example, a boundary, or a reproduced bug —
@@ -83,6 +104,16 @@ fn addition_is_commutative_everywhere() {
     matrix!(Property::new(), &commutes, [0, i32::MIN, i32::MAX], [0, 1, -1]);
     // open exploration, same predicate
     Property::new().run(gen::tuple((gen::integral::<i32>(), gen::integral::<i32>())), &commutes);
+}
+```
+
+The attribute form of this is `#[matrix_of]`, which runs the function once per
+combination of the listed values:
+
+```rust
+#[matrix_of(a in [0, i32::MIN, i32::MAX], b in [0, 1, -1])]
+fn addition_is_commutative_on_corners() {
+    assert_eq!(a.wrapping_add(b), b.wrapping_add(a));
 }
 ```
 
