@@ -1,25 +1,58 @@
-//! `gen::string_regex` — generated strings must match their pattern, respect
-//! repetition bounds, and shrink to a minimal match. The last test oracle-tests
-//! our generator against proptest's `string_regex` over a shared corpus, with
-//! the `regex` crate as the authoritative matcher.
+//! Property-based tests for `gen::string_regex`.
+//!
+//! The invariants, each checked over many inputs:
+//!   * every generated string is a *whole* match of its pattern;
+//!   * repetition bounds (`{m,n}`) and the unbounded cap are respected;
+//!   * a literal pattern generates exactly that literal (round-trip);
+//!   * generation is deterministic in the seed;
+//!   * a counterexample shrinks to a minimal match.
+//!
+//! Plus a differential oracle against proptest's `string_regex`.
+//!
+//! The authoritative matcher is the `regex` crate, anchored with `\A…\z` (the
+//! absolute string ends — unlike `$`, `\z` does not match before a trailing
+//! newline, so classes that include `\n` are checked correctly).
 #![cfg(feature = "regex")]
 
-use kind_proptest::gen::{string_regex, Gen};
-use kind_proptest::{Property, Random};
+use kind_proptest::prelude::*;
 use regex::Regex;
 
-/// Patterns both kind-proptest and proptest support.
-const PATTERNS: &[&str] = &[
-    r"[a-z]{1,8}",
+/// A corpus covering every construct: literals, all quantifiers, class forms
+/// (ranges, negation, multi-range, shorthands, dot), alternation, capturing and
+/// non-capturing groups, case-insensitivity, anchors, nesting, and empties.
+const CORPUS: &[&str] = &[
+    r"",
+    r"abc",
+    r"a?",
+    r"a*",
+    r"a+",
+    r"a{3}",
+    r"a{2,}",
+    r"a{2,5}",
+    r"a{0}",
+    r"[a-z]",
+    r"[^a-z]",
+    r"[a-cx-z]",
+    r"[aeiou]+",
+    r"\d",
+    r"\w{1,4}",
+    r"\s",
+    r".",
+    r"(foo|bar|baz)",
+    r"(a|b)+",
+    r"(?:ab)+",
+    r"(ab)(cd)",
+    r"(a|)",
+    r"(?i)hello",
+    r"(a{2}){3}",
+    r"[a-z]+@[a-z]+\.(com|org)",
     r"\d{3}-\d{4}",
-    r"(foo|bar|baz)+",
-    r"[A-Za-z0-9_]{0,10}",
-    r"a*b+c?",
-    r"[0-9]{2,4}\.[0-9]{2}",
-    r"(ab|cd)*",
-    r"x{5}",
-    r"[aeiou]",
 ];
+
+/// Anchored whole-string matcher for `pattern`.
+fn whole_match(pattern: &str) -> Regex {
+    Regex::new(&format!(r"\A(?:{pattern})\z")).unwrap()
+}
 
 /// `n` samples from our generator for `pattern`.
 fn samples(pattern: &str, n: usize, seed: u64) -> Vec<String> {
@@ -30,50 +63,84 @@ fn samples(pattern: &str, n: usize, seed: u64) -> Vec<String> {
         .collect()
 }
 
-/// Anchored matcher: the *whole* string must be described by the pattern.
-fn whole_match(pattern: &str) -> Regex {
-    Regex::new(&format!("^(?:{pattern})$")).unwrap()
+/// Property: every string the generator produces is a whole match — checked by
+/// running each corpus pattern as a property (200 random draws, shrinking on
+/// failure to the minimal non-matching string).
+#[test]
+fn every_generated_string_wholly_matches_its_pattern() {
+    for &pat in CORPUS {
+        let re = whole_match(pat);
+        Property::new().run(string_regex(pat), move |s: &String| re.is_match(s));
+    }
 }
 
+/// Property: a literal pattern (any string, regex-escaped) generates exactly
+/// that string and nothing else — over arbitrary Unicode inputs.
 #[test]
-fn generated_strings_match_their_pattern() {
-    for &pat in PATTERNS {
+fn literal_pattern_round_trips() {
+    for_all(unicode_string(0, 12), |lit: &String| {
+        let g = string_regex(&regex::escape(lit));
+        // A pure literal has no randomness; any sample must equal the literal.
+        let got = g.generate(&mut Random::new(0)).value().clone();
+        got == *lit
+    });
+}
+
+/// Property: for `[a-c]{lo,hi}` over random `lo <= hi`, every sample's length is
+/// in `[lo, hi]` (ASCII class -> one byte per char).
+#[test]
+fn bounded_repetition_length_is_in_range() {
+    for_all(
+        tuple((int_range(0u32, 4), int_range(0u32, 4))),
+        |&(a, b): &(u32, u32)| {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let g = string_regex(&format!("[a-c]{{{lo},{hi}}}"));
+            let mut rng = Random::new(777);
+            (0..40)
+                .all(|_| (lo as usize..=hi as usize).contains(&g.generate(&mut rng).value().len()))
+        },
+    );
+}
+
+/// Property: for `a{min,}` over random `min`, every sample's length is in
+/// `[min, min + REGEX_UNBOUNDED_REPEAT_MAX]`.
+#[test]
+fn unbounded_repetition_respects_min_and_cap() {
+    for_all(int_range(0u32, 6), |&min: &u32| {
+        let g = string_regex(&format!("a{{{min},}}"));
+        let mut rng = Random::new(555);
+        let (lo, hi) = (min as usize, min as usize + REGEX_UNBOUNDED_REPEAT_MAX);
+        (0..40).all(|_| (lo..=hi).contains(&g.generate(&mut rng).value().len()))
+    });
+}
+
+/// Generation is a pure function of the seed.
+#[test]
+fn same_seed_same_output() {
+    let g = string_regex(r"[a-z]{1,8}(foo|bar)\d*");
+    let draw = || {
+        let mut r = Random::new(2024);
+        (0..64)
+            .map(|_| g.generate(&mut r).value().clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(draw(), draw());
+}
+
+/// Leading/trailing/boundary anchors are satisfiable and still whole-match.
+#[test]
+fn edge_anchors_still_whole_match() {
+    for pat in [r"^abc$", r"^[a-z]+$", r"\bword\b"] {
         let re = whole_match(pat);
-        for s in samples(pat, 200, 42) {
+        for s in samples(pat, 100, 5) {
             assert!(re.is_match(&s), "pattern {pat:?} produced non-match {s:?}");
         }
     }
 }
 
-#[test]
-fn repetition_bounds_are_respected() {
-    // ASCII class -> one byte per char, so byte length equals the repeat count.
-    for s in samples(r"[a-c]{2,4}", 300, 7) {
-        assert!(
-            (2..=4).contains(&s.len()),
-            "length {} outside 2..=4 for {s:?}",
-            s.len()
-        );
-    }
-}
-
-#[test]
-fn unbounded_repetition_is_capped() {
-    use kind_proptest::gen::REGEX_UNBOUNDED_REPEAT_MAX;
-    // `a*` has min 0, so the cap is 0 + REGEX_UNBOUNDED_REPEAT_MAX.
-    for s in samples(r"a*", 500, 11) {
-        assert!(
-            s.len() <= REGEX_UNBOUNDED_REPEAT_MAX,
-            "produced {} 'a's, over the cap {REGEX_UNBOUNDED_REPEAT_MAX}",
-            s.len()
-        );
-    }
-}
-
+/// Shrinking lands on a minimal match: length -> lower bound, chars -> 'a'.
 #[test]
 fn shrinks_to_a_minimal_matching_string() {
-    // The property "len < 3" fails for any match of [a-z]{3,6}. Shrinking should
-    // minimize length toward the lower bound (3) and each char toward 'a'.
     let failure = Property::new()
         .seed(1)
         .check(string_regex(r"[a-z]{3,6}"), |s: &String| s.len() < 3)
@@ -90,18 +157,24 @@ fn shrinks_to_a_minimal_matching_string() {
     );
 }
 
-/// Oracle / differential test: for a shared corpus, proptest (a trusted, mature
-/// generator) and our generator must both produce only strings that the `regex`
-/// crate accepts as a whole match, and both must accept every pattern.
+/// An invalid pattern panics at construction.
+#[test]
+#[should_panic(expected = "invalid pattern")]
+fn invalid_pattern_panics() {
+    let _ = string_regex(r"[a-");
+}
+
+/// Differential oracle: for the shared corpus, proptest (a trusted, mature
+/// generator) and ours must both produce only whole matches, and both must
+/// accept every pattern.
 #[test]
 fn oracle_matches_proptest_on_a_corpus() {
     use proptest::strategy::{Strategy, ValueTree};
     use proptest::test_runner::TestRunner;
 
-    for &pat in PATTERNS {
+    for &pat in CORPUS {
         let re = whole_match(pat);
 
-        // proptest must accept the pattern and only produce whole matches.
         let strat = proptest::string::string_regex(pat)
             .unwrap_or_else(|e| panic!("proptest rejected corpus pattern {pat:?}: {e}"));
         let mut runner = TestRunner::default();
@@ -113,8 +186,6 @@ fn oracle_matches_proptest_on_a_corpus() {
             );
         }
 
-        // Ours must accept the same pattern (samples() would panic otherwise)
-        // and likewise produce only whole matches.
         for s in samples(pat, 100, 99) {
             assert!(
                 re.is_match(&s),
